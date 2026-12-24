@@ -1,7 +1,7 @@
 #pragma once
 
+#include "common/net/Client.h"
 #include "common/net/Server.h"
-#include "common/net/sync/Client.h"
 #include "common/utils/Address.h"
 #include "common/utils/Result.h"
 #include "raft/Memory.h"
@@ -30,11 +30,14 @@ class RpcMessageBus final : public MessageBus {
  public:
   void send(const Envelope& message) override;
 
-  void enqueue_inbound(Envelope message);
+  // False when the inbound queue is already at `max_queued`.
+  bool try_enqueue_inbound(Envelope message);
   std::deque<Envelope> take_inbound();
   std::deque<Envelope> take_outbound();
   bool inbound_empty() const;
   bool outbound_empty() const;
+
+  static constexpr std::size_t max_queued = 4096;
 
  private:
   mutable std::mutex mutex_;
@@ -49,10 +52,10 @@ struct RpcNetworkOptions {
 };
 
 // One Raft node's TCP/unix/RDMA endpoint: a serde server that accepts
-// envelopes and a sync client that sends them to peers.
+// envelopes and an async client that sends them to peers.
 class RpcNetwork {
  public:
-  explicit RpcNetwork(RpcNetworkOptions options = {});
+  explicit RpcNetwork(NodeId self, RpcNetworkOptions options = {});
   ~RpcNetwork();
 
   RpcNetwork(const RpcNetwork&) = delete;
@@ -77,14 +80,19 @@ class RpcNetwork {
  private:
   class Service;
 
+  void open_endpoints();
+
+  NodeId self_{0};
   RpcNetworkOptions options_;
   net::Server::Config server_config_;
-  net::sync::Client::Config client_config_;
-  net::Server server_;
-  net::sync::Client client_;
+  net::Client::Config client_config_;
+  std::unique_ptr<net::Server> server_;
+  std::unique_ptr<net::Client> client_;
   RpcMessageBus bus_;
   std::map<NodeId, net::Address> peers_;
   bool started_{false};
+  bool service_registered_{false};
+  bool stopped_once_{false};
 };
 
 // Owns storage, the state machine, the Raft node, and the RPC endpoint.
