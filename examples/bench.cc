@@ -43,7 +43,7 @@ DEFINE_uint32(rdma_pollers, 1, "BUSY/HYBRID: number of poller threads");
 DEFINE_uint64(unpack_inline_max_size, 0, "unpack received batches up to this size in the io thread (0 = hop to proc pool)");
 DEFINE_bool(trace, true, "client: collect per-stage latency from the rpc timestamp (adds a small header to each packet)");
 
-using namespace hf3fs;
+using namespace nextfs;
 using Clock = std::chrono::steady_clock;
 
 struct EchoReq {

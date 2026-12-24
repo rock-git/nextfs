@@ -1,6 +1,6 @@
 # base-rpc 架构图
 
-源码均在 `src/common/{net,serde}`,命名空间 `hf3fs::net` / `hf3fs::serde`。
+源码均在 `src/common/{net,serde}`,命名空间 `nextfs::net` / `nextfs::serde`。
 
 ## 1. 分层总览
 

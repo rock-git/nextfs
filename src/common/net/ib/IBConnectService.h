@@ -13,7 +13,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 SERDE_SERVICE(IBConnect, 11) {
   SERDE_SERVICE_METHOD(query, 1, IBQueryReq, IBQueryRsp);
@@ -52,4 +52,4 @@ class IBConnectService : public serde::ServiceWrapper<IBConnectService, IBConnec
   std::function<Duration()> acceptTimeout_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

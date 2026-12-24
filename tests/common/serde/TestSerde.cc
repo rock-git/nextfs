@@ -8,7 +8,7 @@
 #include "common/utils/StrongType.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::test {
+namespace nextfs::test {
 namespace {
 
 bool checkValue(float b) { return b > 10.0; }
@@ -946,4 +946,4 @@ TEST(TestSerde, UserBufferAllocator) {
 }
 
 }  // namespace
-}  // namespace hf3fs::test
+}  // namespace nextfs::test

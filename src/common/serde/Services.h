@@ -11,7 +11,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 class Services {
  public:
@@ -55,4 +55,4 @@ class Services {
 #endif
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

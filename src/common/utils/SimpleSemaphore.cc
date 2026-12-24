@@ -2,7 +2,7 @@
 
 #include <folly/logging/xlog.h>
 
-namespace hf3fs {
+namespace nextfs {
 struct SimpleSemaphore::Waiter {
   Waiter *next = nullptr;
   Waiter *prev = nullptr;
@@ -98,4 +98,4 @@ bool SimpleSemaphore::try_wait_for(std::chrono::milliseconds time) {
   head = Waiter::remove(head, &waiter);
   return waiter.done;
 }
-}  // namespace hf3fs
+}  // namespace nextfs

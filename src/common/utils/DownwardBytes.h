@@ -7,7 +7,7 @@
 #include <memory>
 #include <stdexcept>
 
-namespace hf3fs {
+namespace nextfs {
 
 template <class Allocator>
 class DownwardBytes {
@@ -156,4 +156,4 @@ class DownwardBytes<UserBufferAllocator> {
   std::uint8_t *data_{};
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

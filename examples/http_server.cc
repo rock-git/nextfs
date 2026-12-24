@@ -11,7 +11,7 @@
 
 #include "common/net/Server.h"
 
-using namespace hf3fs;
+using namespace nextfs;
 
 DEFINE_uint32(port, 8000, "TCP port to listen on");
 

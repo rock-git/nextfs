@@ -11,7 +11,7 @@
 #include "common/net/ib/IBSocket.h"
 #include "common/utils/ConfigBase.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class ServiceGroup;
 
@@ -77,4 +77,4 @@ class Listener {
   std::atomic<size_t> running_{0};
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

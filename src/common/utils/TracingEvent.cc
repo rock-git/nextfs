@@ -1,6 +1,6 @@
 #include "TracingEvent.h"
 
-namespace hf3fs::tracing {
+namespace nextfs::tracing {
 std::string_view toString(uint64_t event) {
   switch (event) {
 #define EVENT(category, name, value)                     \
@@ -22,4 +22,4 @@ std::string_view toString(uint64_t event) {
   }
   return "UnknownEvent";
 }
-}  // namespace hf3fs::tracing
+}  // namespace nextfs::tracing

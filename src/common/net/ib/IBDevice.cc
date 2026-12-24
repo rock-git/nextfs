@@ -62,7 +62,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/String.h"
 
-using namespace hf3fs::net;
+using namespace nextfs::net;
 
 /* from rdma-core
  * GID types as appear in sysfs, no change is expected as of ABI
@@ -71,7 +71,7 @@ using namespace hf3fs::net;
 #define V1_TYPE "IB/RoCE v1"
 #define V2_TYPE "RoCE v2"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 namespace {
 monitor::ValueRecorder deviceCnt("common.ib.devicecnt", {});
@@ -840,4 +840,4 @@ void IBManager::closeImpl(IBSocket::Ptr socket) {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

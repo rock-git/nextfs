@@ -6,7 +6,7 @@
 #include "common/serde/ClientContext.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 namespace {
 
 monitor::ValueRecorder currentRDMATransmission{"common.rdma_control.current", std::nullopt, false};
@@ -40,4 +40,4 @@ CoTryTask<RDMATransmissionRsp> RDMAControlImpl::apply(serde::CallContext &ctx, c
   co_return RDMATransmissionRsp{};
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

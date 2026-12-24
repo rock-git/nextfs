@@ -7,7 +7,7 @@
 #include "common/monitor/Recorder.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 CoTask<void> ThreadPoolGroup::collectStatsPeriodically() {
   XLOGF(DBG3, "Collecting stats of thread pool group '{}'", fullname_);
@@ -49,4 +49,4 @@ void ThreadPoolGroup::stopAndJoin() {
   XLOGF(WARN, "All thread pools of '{}' stopped", fullname_);
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

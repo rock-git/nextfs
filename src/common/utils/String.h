@@ -5,8 +5,8 @@
 #include <string>
 #include <utility>
 
-namespace hf3fs {
+namespace nextfs {
 
 using String = std::string;
 
-}  // namespace hf3fs
+}  // namespace nextfs

@@ -14,7 +14,7 @@
 #include "tests/GtestHelpers.h"
 #include "tests/common/net/Echo.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 class EchoImpl : public serde::ServiceWrapper<EchoImpl, Echo> {
@@ -286,4 +286,4 @@ TEST_P(TestHttp, Disabled) {
 INSTANTIATE_TEST_SUITE_P(EventThread, TestHttp, testing::Bool());
 
 }  // namespace
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

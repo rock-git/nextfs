@@ -11,7 +11,7 @@
 #include "common/monitor/Sample.h"
 #include "common/utils/StatusCode.h"
 
-namespace hf3fs::monitor {
+namespace nextfs::monitor {
 
 class Recorder {
  public:
@@ -83,4 +83,4 @@ class OperationRecorder : public Recorder {
   Guard record(const TagSet &) { return {}; }
 };
 
-}  // namespace hf3fs::monitor
+}  // namespace nextfs::monitor

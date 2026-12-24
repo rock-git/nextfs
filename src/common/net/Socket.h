@@ -9,7 +9,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class Socket {
  public:
@@ -39,4 +39,4 @@ class Socket {
 };
 using SocketPtr = std::shared_ptr<Socket>;
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

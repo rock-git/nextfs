@@ -6,7 +6,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/Size.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 constexpr Duration kClientRequestDefaultTimeout = 1000_ms;
 constexpr Duration kClientRequestLogLongRunningThreshold = 0_ms;
@@ -54,4 +54,4 @@ struct CoreRequestOptions {
   SERDE_STRUCT_FIELD(reportMetrics, false);
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

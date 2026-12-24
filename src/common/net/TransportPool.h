@@ -7,7 +7,7 @@
 #include "common/utils/RobinHood.h"
 #include "common/utils/Shards.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class IOWorker;
 
@@ -52,16 +52,16 @@ struct TransportCacheKey {
   bool operator==(const TransportCacheKey &o) const { return addr == o.addr && idx == o.idx; }
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net
 
 template <>
-struct std::hash<hf3fs::net::TransportCacheKey> {
-  auto operator()(const hf3fs::net::TransportCacheKey &key) const {
-    return std::hash<hf3fs::net::Address>{}(key.addr) ^ key.idx;
+struct std::hash<nextfs::net::TransportCacheKey> {
+  auto operator()(const nextfs::net::TransportCacheKey &key) const {
+    return std::hash<nextfs::net::Address>{}(key.addr) ^ key.idx;
   }
 };
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 // Maintain a map of addresses and transport.
 class TransportPool {
@@ -116,4 +116,4 @@ class TransportPool {
   folly::ThreadLocal<robin_hood::unordered_map<TransportCacheKey, std::weak_ptr<Transport>>> tlsCache_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

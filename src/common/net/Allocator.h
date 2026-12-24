@@ -6,7 +6,7 @@
 
 #include "common/utils/ObjectPool.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 // A memory allocator with TLS cache support.
 template <size_t DefaultSize = 1_KB, size_t NumTLSCachedItem = 1024, size_t NumGlobalCachedItem = 64 * 1024>
@@ -42,4 +42,4 @@ class SystemAllocator {
   static void deallocate(uint8_t *buf, size_t) { delete[] buf; }
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -6,7 +6,7 @@
 #include "tests/GtestHelpers.h"
 #include "tests/common/net/ib/SetupIB.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 struct RDMAControlService : serde::ServiceWrapper<RDMAControlService, RDMAControl> {
@@ -49,4 +49,4 @@ TEST(TestRDMAControl, Normal) {
 }
 
 }  // namespace
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

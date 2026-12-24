@@ -8,8 +8,23 @@ cd "$(dirname "$0")/.."
 OLD=$(cat UPSTREAM_COMMIT)
 [ "$OLD" = "$NEW" ] && { echo "already at $NEW"; exit 0; }
 PATHS=$(cat scripts/paths.txt; echo tests/common/net tests/common/serde tests/main tests/GtestHelpers.h)
+# Three-way merge per file, with upstream's namespace renamed on both sides.
 # Files we changed on purpose (see README "Differences from 3FS") may conflict: resolve by hand, then rerun gen_paths.
-git -C "$SRC" diff "$OLD" "$NEW" -- $PATHS | git apply -3 --index
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+upstream() { git -C "$SRC" show "$1" | sed -E 's/\bnamespace hf3fs\b/namespace nextfs/g; s/\bhf3fs::/nextfs::/g'; }
+for f in $(git -C "$SRC" diff --no-renames --name-only "$OLD" "$NEW" -- $PATHS); do
+  if ! git -C "$SRC" cat-file -e "$NEW:$f" 2>/dev/null; then
+    git rm -q --ignore-unmatch "$f"
+    continue
+  fi
+  : > "$TMP/base"
+  if git -C "$SRC" cat-file -e "$OLD:$f" 2>/dev/null; then upstream "$OLD:$f" > "$TMP/base"; fi
+  upstream "$NEW:$f" > "$TMP/new"
+  mkdir -p "$(dirname "$f")"
+  [ -e "$f" ] || cp "$TMP/base" "$f"
+  if git merge-file -L ours -L "$OLD" -L "$NEW" "$f" "$TMP/base" "$TMP/new"; then git add "$f"; else echo "CONFLICT: $f"; fi
+done
 echo "$NEW" > UPSTREAM_COMMIT
 python3 scripts/gen_paths.py "$SRC" | diff - scripts/paths.txt || echo "NOTE: upstream include closure changed, review the diff above and update paths.txt"
 python3 scripts/check_deps.py

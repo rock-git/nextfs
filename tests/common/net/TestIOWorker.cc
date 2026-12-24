@@ -6,7 +6,7 @@
 #include "common/net/Processor.h"
 #include "common/net/Transport.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 TEST(TestIOWorker, Normal) {
   CPUExecutorGroup procExecutor(2, "");
@@ -22,4 +22,4 @@ TEST(TestIOWorker, Normal) {
   ASSERT_TRUE(ioWorker.start("Test"));
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

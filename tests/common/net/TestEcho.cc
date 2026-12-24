@@ -29,7 +29,7 @@
 DEFINE_uint32(test_echo_loops, 1000, "run echo RPC times per coroutine in TestEcho.MultiThreads");
 DEFINE_uint32(test_echo_threads, 8, "threads number in TestEcho.MultiThreads");
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 class EchoServiceImpl : public serde::ServiceWrapper<EchoServiceImpl, Echo> {
@@ -444,4 +444,4 @@ TEST(TestEchoListener, DomainSocket) {
 }
 
 }  // namespace
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

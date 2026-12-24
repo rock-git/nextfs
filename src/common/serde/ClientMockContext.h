@@ -12,7 +12,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 class ClientMockContext {
  public:
@@ -89,4 +89,4 @@ class ClientMockContext {
   std::shared_ptr<ServerPack> pack_;
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

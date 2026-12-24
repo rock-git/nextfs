@@ -59,7 +59,7 @@
   do {                                                     \
     if (IBConnectService::connectionLost()) {              \
       XLOGF(WARN, "Inject connection lost");               \
-      co_return hf3fs::makeError(RPCCode::kConnectFailed); \
+      co_return nextfs::makeError(RPCCode::kConnectFailed); \
     }                                                      \
   } while (0)
 #endif
@@ -79,7 +79,7 @@
     }                                                                                             \
   } while (0)
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 namespace {
 monitor::CountRecorder connecting("common.ib.connecting", {}, false);
@@ -740,4 +740,4 @@ int IBSocket::initBufs() {
   return 0;
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

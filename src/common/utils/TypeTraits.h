@@ -12,7 +12,7 @@
 
 #include "common/utils/RobinHood.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 template <class T, template <class...> class Primary>
 struct is_specialization_of : std::false_type {};
@@ -274,4 +274,4 @@ constexpr auto callByIdx(auto &&f, size_t idx) {
   }
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

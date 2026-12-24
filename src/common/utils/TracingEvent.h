@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace hf3fs::tracing {
+namespace nextfs::tracing {
 inline constexpr uint64_t kEventPrefixShift = 32;
 inline constexpr uint64_t kPairEventShift = kEventPrefixShift - 2;
 inline constexpr uint64_t kEventValueMask = (static_cast<uint64_t>(1) << kPairEventShift) - 1;
@@ -50,4 +50,4 @@ inline constexpr uint64_t getEndEvent(uint64_t event) { return event | (1ULL << 
 #undef PAIR_EVENT
 
 std::string_view toString(uint64_t event);
-}  // namespace hf3fs::tracing
+}  // namespace nextfs::tracing

@@ -15,7 +15,7 @@ DEFINE_bool(dump_cfg, false, "Dump current config to stdout");
 DEFINE_bool(dump_default_cfg, false, "Dump default config to stdout");
 DEFINE_string(dump_path, "", "Dump path");
 
-namespace hf3fs::config {
+namespace nextfs::config {
 
 Result<std::vector<KeyValue>> parseFlags(std::string_view prefix, int &argc, char *argv[]) {
   std::vector<KeyValue> result;
@@ -218,4 +218,4 @@ Result<Void> IConfig::update(const std::vector<KeyValue> &updates, bool isHotUpd
   return Void{};
 }
 
-}  // namespace hf3fs::config
+}  // namespace nextfs::config

@@ -11,7 +11,7 @@
 #include "common/utils/Result.h"
 #include "scn/scan/scan.h"
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 struct Device {
@@ -213,4 +213,4 @@ int64_t SysResource::getOpenedFDCount() {
   return fd_count;
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

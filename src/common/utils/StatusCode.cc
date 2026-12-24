@@ -4,7 +4,7 @@
 #include <asm-generic/errno.h>
 #include <cerrno>
 
-namespace hf3fs::StatusCode {
+namespace nextfs::StatusCode {
 
 std::string_view toString(status_code_t code) {
   switch (code) {
@@ -104,4 +104,4 @@ int toErrno(status_code_t code) {
       return EIO;
   }
 }
-}  // namespace hf3fs::StatusCode
+}  // namespace nextfs::StatusCode

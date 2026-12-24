@@ -2,7 +2,7 @@
 
 #include <fstream>
 
-namespace hf3fs {
+namespace nextfs {
 Result<std::string> loadFile(const Path &path) {
   try {
     std::ifstream file(path);
@@ -33,4 +33,4 @@ Result<Void> storeToFile(const Path &path, const std::string &content) {
   }
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

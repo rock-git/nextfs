@@ -8,7 +8,7 @@
 
 #include "common/utils/Duration.h"
 
-namespace hf3fs {
+namespace nextfs {
 class UtcTime;
 // UtcClock is similar to std::chrono::system_clock except that it's based on UTC.
 // UtcClock only provides microsecond-level timestamps.
@@ -61,17 +61,17 @@ class UtcTime : public std::chrono::time_point<UtcClock> {
 
 using SteadyClock = std::chrono::steady_clock;
 using SteadyTime = SteadyClock::time_point;
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::UtcTime> : formatter<std::tm> {
+struct formatter<nextfs::UtcTime> : formatter<std::tm> {
   FMT_CONSTEXPR formatter() { this->format_str = "%F %T"; }
 
   template <typename FormatContext>
-  auto format(hf3fs::UtcTime val, FormatContext &ctx) const -> decltype(ctx.out()) {
-    return formatter<std::tm>::format(localtime(hf3fs::UtcClock::to_time_t(val)), ctx);
+  auto format(nextfs::UtcTime val, FormatContext &ctx) const -> decltype(ctx.out()) {
+    return formatter<std::tm>::format(localtime(nextfs::UtcClock::to_time_t(val)), ctx);
   }
 };
 

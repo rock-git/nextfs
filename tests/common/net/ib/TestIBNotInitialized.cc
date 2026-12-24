@@ -25,7 +25,7 @@
 #include "tests/GtestHelpers.h"
 #include "tests/common/net/Echo.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 using namespace test;
 
 class TestIBNotInitialized : public ::testing::Test {
@@ -102,4 +102,4 @@ TEST_F(TestIBNotInitialized, RDMAClient) {
   }));
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

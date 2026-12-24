@@ -47,7 +47,7 @@ DEFINE_bool(test_rdma_disable_log, false, "disable in TestRDMA");
 DEFINE_double(test_rdma_fault_injection_rate, 0.001, "fault injection rate in TestRDMA");
 DEFINE_int32(test_rdma_connections, 4, "connections in TestRDMA");
 DEFINE_int32(test_rdma_pkey_index, 0, "pkey_index in TestRDMA");
-namespace hf3fs::net {
+namespace nextfs::net {
 
 struct RDMAReq {
   SERDE_STRUCT_FIELD(bufs, std::vector<RDMARemoteBuf>{});
@@ -457,4 +457,4 @@ using TestRDMAHybridPoll = TestRDMAPollMode<RDMAPollMode::HYBRID>;
 POLL_MODE_TESTS(TestRDMABusyPoll)
 POLL_MODE_TESTS(TestRDMAHybridPoll)
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

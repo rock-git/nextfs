@@ -6,12 +6,12 @@
 #include <folly/coro/WithCancellation.h>
 #include <type_traits>
 
-namespace hf3fs {
+namespace nextfs {
 template <typename T>
 using CoTask = folly::coro::Task<T>;
 
 template <typename T>
-using CoTryTask = CoTask<std::conditional_t<std::is_void_v<T>, hf3fs::Result<Void>, hf3fs::Result<T>>>;
+using CoTryTask = CoTask<std::conditional_t<std::is_void_v<T>, nextfs::Result<Void>, nextfs::Result<T>>>;
 
 template <typename T>
 struct IsCoTask : std::false_type {};
@@ -36,4 +36,4 @@ using CancellationToken = folly::CancellationToken;
 using CancellationSource = folly::CancellationSource;
 using OperationCancelled = folly::OperationCancelled;
 
-}  // namespace hf3fs
+}  // namespace nextfs

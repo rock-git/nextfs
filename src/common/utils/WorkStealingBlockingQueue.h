@@ -6,7 +6,7 @@
 
 #include "common/utils/SimpleSemaphore.h"
 
-namespace hf3fs {
+namespace nextfs {
 namespace details {
 template <typename EndPredicate, typename T>
 class EndValueHolder {
@@ -253,4 +253,4 @@ using WorkStealingBlockingQueue = details::BlockingQueueBase<details::WorkSteali
 
 template <typename T, typename EndPredicate>
 using RoundRobinBlockingQueue = details::BlockingQueueBase<details::RoundRobinQueueStrategy<T>, EndPredicate>;
-}  // namespace hf3fs
+}  // namespace nextfs

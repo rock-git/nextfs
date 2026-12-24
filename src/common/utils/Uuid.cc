@@ -4,10 +4,10 @@
 
 #include "common/utils/RobinHood.h"
 
-size_t std::hash<hf3fs::Uuid>::operator()(const hf3fs::Uuid &uuid) const {
+size_t std::hash<nextfs::Uuid>::operator()(const nextfs::Uuid &uuid) const {
   return robin_hood::hash_bytes(uuid.data, uuid.static_size());
 }
 
-namespace hf3fs {
+namespace nextfs {
 thread_local boost::uuids::random_generator Uuid::uuidGenerator;
 }

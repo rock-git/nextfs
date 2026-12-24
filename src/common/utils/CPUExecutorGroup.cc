@@ -7,7 +7,7 @@
 #include "common/utils/StringUtils.h"
 #include "common/utils/WorkStealingBlockingQueue.h"
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 using Task = folly::CPUThreadPoolExecutor::CPUTask;
@@ -131,4 +131,4 @@ folly::ThreadPoolExecutor::PoolStats CPUExecutorGroup::getPoolStats() const {
   }
   return total;
 }
-}  // namespace hf3fs
+}  // namespace nextfs

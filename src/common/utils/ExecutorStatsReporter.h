@@ -2,7 +2,7 @@
 
 #include "common/monitor/Recorder.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 template <class T>
 class ExecutorStatsReporter {
@@ -20,4 +20,4 @@ class ExecutorStatsReporter {
   monitor::Recorder::TagRef<monitor::CountRecorder> totalTaskCountRecorder_;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

@@ -5,7 +5,7 @@
 
 #include "common/monitor/Recorder.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 namespace {
 
 std::atomic<uint32_t> acceptedCount{};
@@ -209,4 +209,4 @@ void TransportPool::checkConnections(Address addr, Duration expiredTime) {
       addr);
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

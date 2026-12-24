@@ -9,19 +9,19 @@
 #include "TracingEvent.h"
 #include "UtcTime.h"
 
-#define SCOPE_SET_TRACING_POINTS(points) hf3fs::tracing::ScopeGuard FB_ANONYMOUS_VARIABLE(guard)(points)
+#define SCOPE_SET_TRACING_POINTS(points) nextfs::tracing::ScopeGuard FB_ANONYMOUS_VARIABLE(guard)(points)
 
-#define TRACING_ADD_SCOPE_EVENT(...) hf3fs::tracing::ScopeTracer FB_ANONYMOUS_VARIABLE(guard)(__VA_ARGS__)
+#define TRACING_ADD_SCOPE_EVENT(...) nextfs::tracing::ScopeTracer FB_ANONYMOUS_VARIABLE(guard)(__VA_ARGS__)
 
 #define TRACING_ADD_EVENT(...)                                       \
   do {                                                               \
-    auto *proxy = hf3fs::tracing::PointsProxy::get();                \
+    auto *proxy = nextfs::tracing::PointsProxy::get();                \
     if (proxy) {                                                     \
-      proxy->points().addPoint(hf3fs::UtcClock::now(), __VA_ARGS__); \
+      proxy->points().addPoint(nextfs::UtcClock::now(), __VA_ARGS__); \
     }                                                                \
   } while (false)
 
-namespace hf3fs::tracing {
+namespace nextfs::tracing {
 struct Point {
   Point(UtcTime ts, uint64_t e, std::string_view msg = {})
       : timestamp_(ts),
@@ -92,7 +92,7 @@ class PointsProxy : public folly::RequestData {
   bool hasCallback() override { return false; }
 
  private:
-  static constexpr auto kTokenName = "hf3fs::tracing::Points";
+  static constexpr auto kTokenName = "nextfs::tracing::Points";
 
   Points &points_;
 };
@@ -126,4 +126,4 @@ class ScopeTracer {
   uint64_t event_;
 };
 
-}  // namespace hf3fs::tracing
+}  // namespace nextfs::tracing

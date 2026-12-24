@@ -7,7 +7,7 @@
 #include "common/serde/Serde.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 struct SysResource {
   static Result<std::string> hostname(bool physicalMachineName = true);
@@ -36,4 +36,4 @@ struct SysResource {
   static int64_t getOpenedFDCount();
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

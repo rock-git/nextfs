@@ -5,7 +5,7 @@
 #include <charconv>
 #include <fmt/format.h>
 
-namespace hf3fs::net::http {
+namespace nextfs::net::http {
 namespace {
 
 bool iequals(std::string_view a, std::string_view b) {
@@ -123,4 +123,4 @@ std::string_view reasonPhrase(int status) {
   }
 }
 
-}  // namespace hf3fs::net::http
+}  // namespace nextfs::net::http

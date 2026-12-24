@@ -3,7 +3,7 @@
 #include "common/net/sync/ConnectionPool.h"
 #include "common/serde/ClientContext.h"
 
-namespace hf3fs::net::sync {
+namespace nextfs::net::sync {
 
 class Client {
  public:
@@ -40,4 +40,4 @@ class Client {
   folly::atomic_shared_ptr<const CoreRequestOptions> options_{std::make_shared<CoreRequestOptions>()};
 };
 
-}  // namespace hf3fs::net::sync
+}  // namespace nextfs::net::sync

@@ -11,7 +11,7 @@
 #include "common/utils/MagicEnum.hpp"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 constexpr const char *kUnixDomainSocketPrefix[] = {nullptr, "/tmp/domain_socket."};
 
@@ -103,19 +103,19 @@ struct Address {
 };
 static_assert(sizeof(Address) == sizeof(uint64_t), "sizeof(Address) != sizeof(uint64_t)");
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net
 
 template <>
-struct std::hash<hf3fs::net::Address> {
-  size_t operator()(const hf3fs::net::Address &addr) const { return folly::hash::twang_mix64(addr); }
+struct std::hash<nextfs::net::Address> {
+  size_t operator()(const nextfs::net::Address &addr) const { return folly::hash::twang_mix64(addr); }
 };
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::net::Address> : formatter<std::string_view> {
+struct formatter<nextfs::net::Address> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::net::Address &address, FormatContext &ctx) const {
+  auto format(const nextfs::net::Address &address, FormatContext &ctx) const {
     return formatter<std::string_view>::format(address.str(), ctx);
   }
 };

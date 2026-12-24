@@ -4,7 +4,7 @@
 
 #include "common/utils/CPUExecutorGroup.h"
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 monitor::CountRecorder threadCountRecorder{"thread_pool_group.thread_count"};
@@ -39,4 +39,4 @@ template class ExecutorStatsReporter<CPUExecutorGroup>;
 template class ExecutorStatsReporter<folly::CPUThreadPoolExecutor>;
 template class ExecutorStatsReporter<folly::IOThreadPoolExecutor>;
 
-}  // namespace hf3fs
+}  // namespace nextfs

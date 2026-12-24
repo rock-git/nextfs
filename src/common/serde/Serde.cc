@@ -11,7 +11,7 @@
 #include "common/utils/MagicEnum.hpp"
 #include "toml.hpp"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 struct JsonObject : public folly::dynamic {
   using dynamic::dynamic;
@@ -416,4 +416,4 @@ void In<TomlObject>::next(std::unique_ptr<void, void (*)(void *)> &it) const {
   ++realIt;
 }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

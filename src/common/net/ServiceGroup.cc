@@ -4,7 +4,7 @@
 #include <folly/Random.h>
 #include <folly/coro/Sleep.h>
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 ServiceGroup::ServiceGroup(const Config &config, ThreadPoolGroup &tpg)
     : config_(config),
@@ -52,4 +52,4 @@ CoTask<void> ServiceGroup::checkConnectionsRegularly() {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -6,7 +6,7 @@
 #include "common/net/Network.h"
 #include "common/utils/FdWrapper.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 TEST(TestEventLoop, Normal) {
@@ -133,4 +133,4 @@ TEST(TestEventLoop, BusyPoll) { runBusyPoll(std::chrono::microseconds(0)); }
 TEST(TestEventLoop, HybridPoll) { runBusyPoll(std::chrono::microseconds(100)); }
 
 }  // namespace
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

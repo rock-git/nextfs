@@ -7,7 +7,7 @@
 #include "common/utils/StrongType.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::test {
+namespace nextfs::test {
 namespace {
 
 STRONG_TYPEDEF(uint32_t, ID);
@@ -91,4 +91,4 @@ TEST(TestSerde, DoubleFormat) {
 }
 
 }  // namespace
-}  // namespace hf3fs::test
+}  // namespace nextfs::test

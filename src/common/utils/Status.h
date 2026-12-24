@@ -10,7 +10,7 @@
 
 #include "folly/Portability.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 #if !FOLLY_X64 && !FOLLY_AARCH64
 #error "The platform must be 64bit!"
@@ -157,19 +157,19 @@ class StatusException : public std::runtime_error {
  private:
   Status status_;
 };
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::Status> : formatter<hf3fs::status_code_t> {
+struct formatter<nextfs::Status> : formatter<nextfs::status_code_t> {
   template <typename FormatContext>
-  auto format(const hf3fs::Status &status, FormatContext &ctx) const {
+  auto format(const nextfs::Status &status, FormatContext &ctx) const {
     auto msg = status.message();
     if (msg.empty()) {
-      return fmt::format_to(ctx.out(), "{}({})", hf3fs::StatusCode::toString(status.code()), status.code());
+      return fmt::format_to(ctx.out(), "{}({})", nextfs::StatusCode::toString(status.code()), status.code());
     }
-    return fmt::format_to(ctx.out(), "{}({}) {}", hf3fs::StatusCode::toString(status.code()), status.code(), msg);
+    return fmt::format_to(ctx.out(), "{}({}) {}", nextfs::StatusCode::toString(status.code()), status.code(), msg);
   }
 };
 

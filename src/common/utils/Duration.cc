@@ -4,7 +4,7 @@
 #include <scn/tuple_return.h>
 #include <unordered_map>
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 constexpr std::chrono::nanoseconds kUnitNanoSec = std::chrono::nanoseconds(1);
@@ -102,4 +102,4 @@ std::string Duration::toString() const {
   return result;
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

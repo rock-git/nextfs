@@ -4,7 +4,7 @@
 #include <folly/fibers/Semaphore.h>
 #include <folly/logging/xlog.h>
 
-namespace hf3fs {
+namespace nextfs {
 
 /* Semaphore with changeable effective capacity and fixed max capacity */
 class Semaphore : public folly::NonCopyableNonMovable {
@@ -58,4 +58,4 @@ class Semaphore : public folly::NonCopyableNonMovable {
   size_t usableTokens_;
   mutable std::mutex usableTokensMutex_;
 };
-}  // namespace hf3fs
+}  // namespace nextfs

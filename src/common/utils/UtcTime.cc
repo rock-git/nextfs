@@ -1,7 +1,7 @@
 #include <common/utils/UtcTime.h>
 #include <ctime>
 
-namespace hf3fs {
+namespace nextfs {
 UtcTime UtcClock::now() noexcept {
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
@@ -26,4 +26,4 @@ std::string UtcTime::YmdHMS() const {
 
 bool UtcTime::isZero() const { return *this == UtcTime{}; }
 
-}  // namespace hf3fs
+}  // namespace nextfs

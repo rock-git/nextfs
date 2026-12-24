@@ -3,7 +3,7 @@
 #include <scn/scan/scan.h>
 #include <scn/tuple_return.h>
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 const std::unordered_map<std::string_view, uint64_t> kUnitMap = {
@@ -107,4 +107,4 @@ std::string Size::around(uint64_t s) {
   }
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

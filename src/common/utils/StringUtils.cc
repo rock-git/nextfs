@@ -1,6 +1,6 @@
 #include "StringUtils.h"
 
-namespace hf3fs {
+namespace nextfs {
 String getPrefixEnd(String prefix) {
   int32_t i = prefix.size();
   for (; i > 0; --i) {
@@ -127,4 +127,4 @@ Result<Void> decodeOrderPreservedStrings(std::string_view key, bool mayContainNu
   }
   return Void{};
 }
-}  // namespace hf3fs
+}  // namespace nextfs

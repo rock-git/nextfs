@@ -12,7 +12,7 @@
 
 #include "common/utils/Result.h"
 
-namespace hf3fs {
+namespace nextfs {
 template <typename T, typename Tag>
 struct StrongTypedef {
  private:
@@ -96,16 +96,16 @@ struct IsStrongTyped : std::false_type {};
 
 template <StrongTyped T>
 struct IsStrongTyped<T> : std::true_type {};
-}  // namespace hf3fs
+}  // namespace nextfs
 
-template <hf3fs::StrongTyped T>
+template <nextfs::StrongTyped T>
 struct std::hash<T> {
   size_t operator()(const T &x) const { return std::hash<typename T::UnderlyingType>()(x.toUnderType()); }
 };
 
 FMT_BEGIN_NAMESPACE
 
-template <hf3fs::StrongTyped T>
+template <nextfs::StrongTyped T>
 struct formatter<T> : formatter<typename T::UnderlyingType> {
   template <typename FormatContext>
   auto format(const T &strongTyped, FormatContext &ctx) const {
@@ -115,7 +115,7 @@ struct formatter<T> : formatter<typename T::UnderlyingType> {
   }
 };
 
-template <hf3fs::StrongTyped T>
+template <nextfs::StrongTyped T>
 struct formatter<std::optional<T>> : formatter<typename T::UnderlyingType> {
   template <typename FormatContext>
   auto format(const std::optional<T> &strongTyped, FormatContext &ctx) const {
@@ -135,7 +135,7 @@ FMT_END_NAMESPACE
   struct D##Tag {                                \
     static constexpr const char *kTypeName = #D; \
   };                                             \
-  using D = hf3fs::StrongTypedef<T, D##Tag>
+  using D = nextfs::StrongTypedef<T, D##Tag>
 
 STRONG_TYPEDEF(char, TypedChar);
-static_assert(hf3fs::IsStrongTyped<TypedChar>::value);
+static_assert(nextfs::IsStrongTyped<TypedChar>::value);

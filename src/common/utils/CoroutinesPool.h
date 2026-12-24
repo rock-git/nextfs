@@ -10,7 +10,7 @@
 #include "common/utils/ConfigBase.h"
 #include "common/utils/Coroutine.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 struct CoroutinesPoolBase {
   class Config : public ConfigBase<Config> {
@@ -172,4 +172,4 @@ class CoroutinesPool : public CoroutinesPoolBase {
   std::atomic_flag stopped_{false};
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

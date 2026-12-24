@@ -3,7 +3,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/FdWrapper.h"
 
-namespace hf3fs::net::sync {
+namespace nextfs::net::sync {
 
 Result<std::unique_ptr<TcpSocket>> ConnectionPool::acquire(Address addr) {
   auto startTime = RelativeTime::now();
@@ -91,4 +91,4 @@ ConnectionPool::Connections *ConnectionPool::getConnections(Address addr) {
   return cached = connections.get();
 }
 
-}  // namespace hf3fs::net::sync
+}  // namespace nextfs::net::sync

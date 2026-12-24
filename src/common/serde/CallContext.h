@@ -8,7 +8,7 @@
 #include "common/utils/Tracing.h"
 #include "common/utils/VersionInfo.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 class CallContext {
  public:
@@ -136,4 +136,4 @@ class CallContext {
   tracing::Points tracingPoints_;
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

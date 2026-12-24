@@ -2,7 +2,7 @@
 #include "common/serde/Serde.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::serde::test {
+namespace nextfs::serde::test {
 namespace {
 
 struct Demo {
@@ -31,4 +31,4 @@ TEST(TestMessagePacket, Normal) {
 }
 
 }  // namespace
-}  // namespace hf3fs::serde::test
+}  // namespace nextfs::serde::test

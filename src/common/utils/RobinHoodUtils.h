@@ -4,7 +4,7 @@
 
 #include "RobinHood.h"
 
-namespace hf3fs {
+namespace nextfs {
 struct StringHash {
   using is_transparent = void;  // enable heterogeneous overloads
 
@@ -39,4 +39,4 @@ template <typename... Args>
 auto robinhoodCombineHash(Args &&...args) {
   return folly::hash::hash_combine_generic(RobinHoodHasher{}, std::forward<Args>(args)...);
 }
-}  // namespace hf3fs
+}  // namespace nextfs

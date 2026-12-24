@@ -2,7 +2,7 @@
 
 #include "Serde.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 template <SerdeType T>
 bool equals(const T &a, const T &b) {
   auto handler = [&](auto field) {
@@ -34,4 +34,4 @@ auto compare(const T &a, const T &b) {
   refl::Helper::iterate<T>(std::move(handler));
   return cmp;
 }
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

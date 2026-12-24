@@ -4,7 +4,7 @@
 #include "common/serde/Serde.h"
 #include "common/serde/Service.h"
 
-namespace hf3fs::serde::echo {
+namespace nextfs::serde::echo {
 
 struct Message {
   SERDE_STRUCT_FIELD(str, std::string{});
@@ -19,4 +19,4 @@ struct ServiceImpl : ServiceWrapper<ServiceImpl, Service> {
   CoTryTask<Message> echo(CallContext &, const Message &req) { co_return req; }
 };
 
-}  // namespace hf3fs::serde::echo
+}  // namespace nextfs::serde::echo

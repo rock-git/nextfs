@@ -8,7 +8,7 @@
 #include "common/net/tcp/TcpSocket.h"
 #include "common/utils/Address.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 Result<Void> IOWorker::start(const std::string &name) {
   RETURN_AND_LOG_ON_ERROR(eventLoopPool_.start(name + "EL"));
@@ -156,4 +156,4 @@ void IOWorker::startWriteTask(Transport *transport, bool error, bool logError /*
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

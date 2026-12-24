@@ -7,7 +7,7 @@
 #include "common/net/Waiter.h"
 #include "common/utils/Coroutine.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -59,4 +59,4 @@ TEST(TestTimer, TimeoutBeforeWait) {
 }
 
 }  // namespace
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

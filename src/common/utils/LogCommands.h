@@ -5,7 +5,7 @@
 
 #include "Coroutine.h"
 
-namespace hf3fs::_detail {
+namespace nextfs::_detail {
 template <typename T>
 struct CastResult {
   using type = Result<T>;
@@ -47,15 +47,15 @@ requires(IsCoTaskV<F>) typename CastResult<std::invoke_result_t<F>>::type invoke
     co_return co_await f();
   }
 }
-}  // namespace hf3fs::_detail
+}  // namespace nextfs::_detail
 
 #define LOG_COMMAND(NORMAL_LEVEL, desc, command)                   \
   do {                                                             \
     auto &&_desc = (desc);                                         \
     XLOGF(NORMAL_LEVEL, "{} ...", _desc);                          \
-    auto _res = hf3fs::_detail::invoke([&] { return command; });   \
+    auto _res = nextfs::_detail::invoke([&] { return command; });   \
     using RT = std::decay_t<decltype(_res)>;                       \
-    static_assert(std::is_same_v<RT, hf3fs::Result<hf3fs::Void>>); \
+    static_assert(std::is_same_v<RT, nextfs::Result<nextfs::Void>>); \
     if (UNLIKELY(_res.hasError())) {                               \
       XLOGF(ERR, "{} failed: {}", _desc, _res.error());            \
     } else {                                                       \
@@ -67,9 +67,9 @@ requires(IsCoTaskV<F>) typename CastResult<std::invoke_result_t<F>>::type invoke
   do {                                                             \
     auto &&_desc = (desc);                                         \
     XLOGF(NORMAL_LEVEL, "{} ...", _desc);                          \
-    auto _res = hf3fs::_detail::invoke([&] { return command; });   \
+    auto _res = nextfs::_detail::invoke([&] { return command; });   \
     using RT = std::decay_t<decltype(_res)>;                       \
-    static_assert(std::is_same_v<RT, hf3fs::Result<hf3fs::Void>>); \
+    static_assert(std::is_same_v<RT, nextfs::Result<nextfs::Void>>); \
     if (UNLIKELY(_res.hasError())) {                               \
       XLOGF(ERR, "{} failed: {}", _desc, _res.error());            \
       RETURN_ERROR(_res);                                          \
@@ -82,9 +82,9 @@ requires(IsCoTaskV<F>) typename CastResult<std::invoke_result_t<F>>::type invoke
   do {                                                                                \
     auto &&_desc = (desc);                                                            \
     XLOGF(NORMAL_LEVEL, "{} ...", _desc);                                             \
-    auto _res = co_await hf3fs::_detail::invoke([&] { co_return co_await command; }); \
+    auto _res = co_await nextfs::_detail::invoke([&] { co_return co_await command; }); \
     using RT = std::decay_t<decltype(_res)>;                                          \
-    static_assert(std::is_same_v<RT, hf3fs::Result<hf3fs::Void>>);                    \
+    static_assert(std::is_same_v<RT, nextfs::Result<nextfs::Void>>);                    \
     if (UNLIKELY(_res.hasError())) {                                                  \
       XLOGF(ERR, "{} failed: {}", _desc, _res.error());                               \
       CO_RETURN_ERROR(_res);                                                          \

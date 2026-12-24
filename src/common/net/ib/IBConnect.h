@@ -21,7 +21,7 @@
 #include "common/serde/Serde.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 struct IBDeviceInfo {
  public:
@@ -167,10 +167,10 @@ struct IBConnectRsp : IBConnectInfo {
 };
 static_assert(serde::SerializableToBytes<IBConnectRsp> && serde::SerializableToJson<IBConnectRsp>);
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net
 
 template <>
-struct hf3fs::serde::SerdeMethod<ibv_gid> {
+struct nextfs::serde::SerdeMethod<ibv_gid> {
   static std::string_view serdeTo(const ibv_gid &gid) {
     return std::string_view((const char *)&gid.raw[0], sizeof(ibv_gid::raw));
   }

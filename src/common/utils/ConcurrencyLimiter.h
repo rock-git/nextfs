@@ -11,7 +11,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Shards.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 class ConcurrencyLimiterConfig : public ConfigBase<ConcurrencyLimiterConfig> {
   CONFIG_HOT_UPDATED_ITEM(max_concurrency, 1u, ConfigCheckers::checkPositive);
@@ -97,4 +97,4 @@ class ConcurrencyLimiter {
   }
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

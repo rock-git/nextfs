@@ -2,7 +2,7 @@
 #include "common/serde/Serde.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::serde::test {
+namespace nextfs::serde::test {
 namespace {
 
 TEST(TestSerde, BigEndian) {
@@ -21,4 +21,4 @@ TEST(TestSerde, BigEndian) {
 }
 
 }  // namespace
-}  // namespace hf3fs::serde::test
+}  // namespace nextfs::serde::test

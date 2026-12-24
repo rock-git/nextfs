@@ -82,10 +82,10 @@ template <>
 struct formatter<ibv_wc> : formatter<std::string_view> {
   template <typename FormatContext>
   auto format(const ibv_wc &wc, FormatContext &ctx) const {
-    hf3fs::net::IBSocket::WRId wr(wc.wr_id);
+    nextfs::net::IBSocket::WRId wr(wc.wr_id);
     if (wc.status == IBV_WC_SUCCESS) {
       if ((wc.opcode == IBV_WC_RECV || wc.opcode == IBV_WC_RECV_RDMA_WITH_IMM) && wc.wc_flags & IBV_WC_WITH_IMM) {
-        hf3fs::net::IBSocket::ImmData imm(wc.imm_data);
+        nextfs::net::IBSocket::ImmData imm(wc.imm_data);
         return fmt::format_to(ctx.out(),
                               "{{WR: {}, opcode {}, immdata: {}, bytes: {}, status: SUCCESS}}",
                               wr.describe(),
@@ -111,7 +111,7 @@ struct formatter<ibv_wc> : formatter<std::string_view> {
 
 FMT_END_NAMESPACE
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 namespace {
 monitor::CountRecorder connections("common.ib.connections", {}, false);  // total connections
@@ -174,7 +174,7 @@ Result<IBSocket::BufferMem> IBSocket::BufferMem::create(const IBDevice *dev,
   IBSocket::BufferMem mem;
   mem.dev = dev;
   mem.total = bufSize * bufCnt;
-  mem.ptr = ((uint8_t *)hf3fs::memory::memalign(kPageSize, mem.total));
+  mem.ptr = ((uint8_t *)nextfs::memory::memalign(kPageSize, mem.total));
   if (!mem.ptr) {
     XLOGF(CRITICAL, "IBSocket failed to allocate buffer.");
     return makeError(StatusCode::kNotEnoughMemory);
@@ -196,7 +196,7 @@ IBSocket::BufferMem::~BufferMem() {
     mr = nullptr;
   }
   if (ptr) {
-    hf3fs::memory::deallocate(ptr);
+    nextfs::memory::deallocate(ptr);
     ptr = nullptr;
     memused.addSample(-total);
   }
@@ -1273,4 +1273,4 @@ void IBSocketManager::handleEvents(uint32_t /* events */) {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

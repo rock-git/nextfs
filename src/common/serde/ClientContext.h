@@ -11,7 +11,7 @@
 #include "common/serde/Service.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 class ClientContext {
  public:
@@ -201,4 +201,4 @@ class ClientContext {
   const folly::atomic_shared_ptr<const net::CoreRequestOptions> &options_;
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

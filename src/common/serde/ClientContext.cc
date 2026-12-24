@@ -2,7 +2,7 @@
 
 #include "common/net/RequestOptions.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 namespace {
 monitor::LatencyRecorder &getServerLatencyRecorder() {
   static monitor::LatencyRecorder recorder("NetClient.server_latency");
@@ -74,4 +74,4 @@ void ClientContext::reportMetrics(const monitor::TagSet &tags,
   getResponseThroughputRecorder().addSample(responseSize, tags);
 }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

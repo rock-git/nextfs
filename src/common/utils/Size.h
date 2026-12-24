@@ -7,7 +7,7 @@
 
 #include "common/utils/Result.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 class Size {
  public:
@@ -66,14 +66,14 @@ inline constexpr Size operator""_M(unsigned long long value) { return Size(value
 inline constexpr Size operator""_G(unsigned long long value) { return Size(value * Size::kUnitG); }
 inline constexpr Size operator""_T(unsigned long long value) { return Size(value * Size::kUnitT); }
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::Size> : formatter<std::string_view> {
+struct formatter<nextfs::Size> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::Size &size, FormatContext &ctx) const {
+  auto format(const nextfs::Size &size, FormatContext &ctx) const {
     return formatter<std::string_view>::format(size.toString(), ctx);
   }
 };

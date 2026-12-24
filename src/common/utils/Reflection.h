@@ -7,7 +7,7 @@
 
 #include "common/utils/TypeTraits.h"
 
-namespace hf3fs::refl {
+namespace nextfs::refl {
 
 template <size_t N = 64>
 struct Rank : Rank<N - 1> {};
@@ -24,14 +24,14 @@ template <class Tuple, class T>
 using Append_t = typename Append<Tuple, T>::type;
 
 // REFL_ADD find this function by ADL.
-[[maybe_unused]] static std::tuple<> CollectField(::hf3fs::refl::Rank<0>);
+[[maybe_unused]] static std::tuple<> CollectField(::nextfs::refl::Rank<0>);
 
-#define REFL_NOW decltype(CollectField(::hf3fs::refl::Rank<>{}))
+#define REFL_NOW decltype(CollectField(::nextfs::refl::Rank<>{}))
 #define REFL_ADD(info)                                                   \
-  static ::hf3fs::refl::Append_t<REFL_NOW, decltype(info)> CollectField( \
-      ::hf3fs::refl::Rank<std::tuple_size_v<REFL_NOW> + 1>)
+  static ::nextfs::refl::Append_t<REFL_NOW, decltype(info)> CollectField( \
+      ::nextfs::refl::Rank<std::tuple_size_v<REFL_NOW> + 1>)
 #define REFL_ADD_SAFE(info, t) \
-  static ::hf3fs::refl::Append_t<t, decltype(info)> CollectField(::hf3fs::refl::Rank<std::tuple_size_v<t> + 1>)
+  static ::nextfs::refl::Append_t<t, decltype(info)> CollectField(::nextfs::refl::Rank<std::tuple_size_v<t> + 1>)
 
 struct Helper {
   template <class T>
@@ -118,4 +118,4 @@ struct Helper {
   }
 };
 
-}  // namespace hf3fs::refl
+}  // namespace nextfs::refl

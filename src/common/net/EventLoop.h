@@ -12,7 +12,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/TypeTraits.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 // busy-poll mode: the loop spins on `EventHandler::busyPoll` instead of blocking in epoll.
 struct BusyPollOptions {
@@ -24,7 +24,7 @@ struct BusyPollOptions {
 };
 
 // EventLoop provides a main loop that notifies EventHandler callback objects when I/O is ready on a file descriptor.
-class EventLoop : public hf3fs::enable_shared_from_this<EventLoop> {
+class EventLoop : public nextfs::enable_shared_from_this<EventLoop> {
   struct HandlerWrapper;
 
  protected:
@@ -104,4 +104,4 @@ class EventLoopPool {
   std::vector<std::shared_ptr<EventLoop>> eventLoops_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

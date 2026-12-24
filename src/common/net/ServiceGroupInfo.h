@@ -8,7 +8,7 @@
 #include "common/utils/String.h"
 
 // Copied from 3FS common/app/AppInfo.h (only this struct), layout and namespace unchanged for wire compatibility.
-namespace hf3fs::flat {
+namespace nextfs::flat {
 
 struct ServiceGroupInfo : public serde::SerdeHelper<ServiceGroupInfo> {
   ServiceGroupInfo() = default;
@@ -20,4 +20,4 @@ struct ServiceGroupInfo : public serde::SerdeHelper<ServiceGroupInfo> {
   SERDE_STRUCT_FIELD(endpoints, std::vector<net::Address>{});
 };
 
-}  // namespace hf3fs::flat
+}  // namespace nextfs::flat

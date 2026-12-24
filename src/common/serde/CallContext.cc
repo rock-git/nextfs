@@ -3,7 +3,7 @@
 #include "common/monitor/Recorder.h"
 #include "common/serde/ClientContext.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 namespace {
 
 monitor::CountRecorder deserilizeFails{"common.rpc.deserilize.fails"};
@@ -32,4 +32,4 @@ void CallContext::onDeserializeFailed() {
   onError(makeError(RPCCode::kVerifyRequestFailed));
 }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

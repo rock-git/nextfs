@@ -5,9 +5,9 @@
 #include "common/utils/Path.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs {
+namespace nextfs {
 Result<std::string> loadFile(const Path &path);
 
 Result<Void> storeToFile(const Path &path, const std::string &content);
 
-}  // namespace hf3fs
+}  // namespace nextfs

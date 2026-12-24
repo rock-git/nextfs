@@ -12,7 +12,7 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/ExecutorStatsReporter.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class ThreadPoolGroup {
  public:
@@ -82,4 +82,4 @@ class ThreadPoolGroup {
   std::atomic_bool stopping_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

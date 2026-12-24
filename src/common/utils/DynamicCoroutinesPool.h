@@ -9,7 +9,7 @@
 #include "common/utils/ConfigBase.h"
 #include "common/utils/Coroutine.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 class DynamicCoroutinesPool {
  public:
@@ -51,4 +51,4 @@ class DynamicCoroutinesPool {
   folly::Synchronized<uint32_t, std::mutex> currentRunning_{1};
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

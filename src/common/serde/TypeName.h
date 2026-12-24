@@ -6,7 +6,7 @@
 #include "common/utils/Nameof.hpp"
 #include "common/utils/TypeTraits.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 template <class T>
 inline constexpr std::string_view type_name_v = [] {
@@ -38,4 +38,4 @@ inline uint8_t variantTypeNameToIndex(std::string_view in) {
   return i;
 }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

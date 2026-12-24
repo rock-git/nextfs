@@ -14,7 +14,7 @@
 #include "common/utils/Coroutine.h"
 #include "gtest/gtest.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class TestRDMARemoteBuf : public test::SetupIB {};
 
@@ -227,4 +227,4 @@ TEST_F(TestRDMABufPool, Basic) {
   }());
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

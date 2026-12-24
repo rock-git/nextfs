@@ -7,7 +7,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/FdWrapper.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class TcpSocket : public Socket {
  public:
@@ -69,4 +69,4 @@ class TcpSocket : public Socket {
   Address peerAddr_{0};
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

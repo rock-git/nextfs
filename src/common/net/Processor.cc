@@ -2,7 +2,7 @@
 
 #include "common/monitor/Recorder.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 namespace {
 
 monitor::CountRecorder compressedCount{"common.rpc.compressed_count"};
@@ -34,4 +34,4 @@ Result<Void> Processor::decompressSerdeMsg(IOBufPtr &buf, TransportPtr &tr) {
   return Void{};
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

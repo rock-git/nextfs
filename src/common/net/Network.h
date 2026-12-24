@@ -14,7 +14,7 @@
 #include "common/utils/Address.h"
 #include "common/utils/UtcTime.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 using namespace std::chrono_literals;
 
@@ -35,4 +35,4 @@ struct MethodName {
   char string[N];
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

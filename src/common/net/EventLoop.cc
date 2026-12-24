@@ -10,7 +10,7 @@
 #include "common/net/Network.h"
 #include "common/utils/Size.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 Result<Void> EventLoop::start(const std::string &threadName, BusyPollOptions busy) {
   busy_ = busy;
@@ -264,4 +264,4 @@ Result<Void> EventLoopPool::add(const std::shared_ptr<EventLoop::EventHandler> &
   return eventLoop->add(handler, interestEvents);
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

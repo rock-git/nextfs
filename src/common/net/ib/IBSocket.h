@@ -68,7 +68,7 @@
 #include "common/utils/StatusCode.h"
 #include "common/utils/UtcTime.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 namespace serde {
 class ClientContext;
@@ -586,4 +586,4 @@ class IBSocketManager : public EventLoop::EventHandler, public std::enable_share
 };
 
 }  // namespace net
-}  // namespace hf3fs
+}  // namespace nextfs

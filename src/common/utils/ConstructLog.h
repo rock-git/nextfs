@@ -4,7 +4,7 @@
 
 #include "common/utils/NameWrapper.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 template <NameWrapper Name>
 struct ConstructLog {
@@ -12,4 +12,4 @@ struct ConstructLog {
   ~ConstructLog() { XLOGF(INFO, "Destruct {}", std::string_view{Name}); }
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

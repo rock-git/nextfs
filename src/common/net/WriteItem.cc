@@ -7,7 +7,7 @@
 #include "common/net/Transport.h"
 #include "common/net/Waiter.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 monitor::CountRecorder toIOVecCPUTime{"common_net_to_io_vec_cpu_time"};
 monitor::CountRecorder advanceCPUTime{"common_net_advance_cpu_time"};
@@ -154,4 +154,4 @@ WriteList MPSCWriteList::takeOut() {
   return WriteList{prev, tail};
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

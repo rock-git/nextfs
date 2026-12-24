@@ -13,7 +13,7 @@
 #include "common/net/ib/IBDevice.h"
 #include "memory/common/GlobalMemoryAllocator.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 namespace {
 monitor::CountRecorder rdmaBufMem("common.ib.rdma_buf_mem", {}, false);
@@ -58,7 +58,7 @@ RDMABuf::Inner::~Inner() {
   }
   if (ptr_ && !userBuffer_) {
     rdmaBufMem.addSample(-capacity_);
-    hf3fs::memory::deallocate(ptr_);
+    nextfs::memory::deallocate(ptr_);
   }
 }
 
@@ -93,7 +93,7 @@ bool RDMABuf::Inner::getRkeys(std::array<RDMARemoteBuf::Rkey, IBDevice::kMaxDevi
 int RDMABuf::Inner::allocateMemory() {
   static size_t kPageSize = sysconf(_SC_PAGESIZE);
 
-  ptr_ = (uint8_t *)hf3fs::memory::memalign(kPageSize, capacity_);
+  ptr_ = (uint8_t *)nextfs::memory::memalign(kPageSize, capacity_);
   if (!ptr_) {
     XLOGF(CRITICAL, "RDMABuf failed to allocate memory, len {}.", capacity_);
     return -ENOMEM;
@@ -174,4 +174,4 @@ void RDMABufPool::deallocate(RDMABuf::Inner *buf) {
   sem_.signal();
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

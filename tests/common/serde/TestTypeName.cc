@@ -5,7 +5,7 @@
 #include "common/utils/Nameof.hpp"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::test {
+namespace nextfs::test {
 namespace {
 
 static_assert(serde::type_name_v<int> == "int");
@@ -41,4 +41,4 @@ TEST(TestTypeName, Int64VariantTag) {
 }
 
 }  // namespace
-}  // namespace hf3fs::test
+}  // namespace nextfs::test

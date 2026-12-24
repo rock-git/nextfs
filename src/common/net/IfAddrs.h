@@ -15,7 +15,7 @@
 
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class IfAddrs {
  public:
@@ -108,14 +108,14 @@ class IfAddrs {
   }
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::net::IfAddrs::Addr> : formatter<std::string_view> {
+struct formatter<nextfs::net::IfAddrs::Addr> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::net::IfAddrs::Addr &addr, FormatContext &ctx) const {
+  auto format(const nextfs::net::IfAddrs::Addr &addr, FormatContext &ctx) const {
     return fmt::format_to(ctx.out(), "{}/{}", addr.ip.str(), addr.mask);
   }
 };

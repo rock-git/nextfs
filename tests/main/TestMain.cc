@@ -9,8 +9,8 @@
 int main(int argc, char *argv[]) {
   ::testing::InitGoogleTest(&argc, argv);
   folly::unsafe_unscoped_init(&argc, &argv);
-  hf3fs::SysResource::increaseProcessFDLimit(524288);
+  nextfs::SysResource::increaseProcessFDLimit(524288);
   int exitCode = RUN_ALL_TESTS();
-  hf3fs::net::IBManager::stop();
+  nextfs::net::IBManager::stop();
   return exitCode;
 }

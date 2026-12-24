@@ -30,7 +30,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/Size.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 namespace {
 
 constexpr uint32_t kInvalidatedFlag = 1u << 0u;     // Bit 0
@@ -467,4 +467,4 @@ void Transport::wakeUpAfterLastReadAndWriteFinished(uint32_t flags) {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

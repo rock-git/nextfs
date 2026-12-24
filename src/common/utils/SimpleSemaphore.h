@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <mutex>
 
-namespace hf3fs {
+namespace nextfs {
 class SimpleSemaphore {
  public:
   struct Options {};
@@ -30,4 +30,4 @@ class SimpleSemaphore {
   struct Waiter;
   Waiter *head = nullptr;
 };
-}  // namespace hf3fs
+}  // namespace nextfs

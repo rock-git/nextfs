@@ -24,7 +24,7 @@
 
 #define SERDE_CLASS_TYPED_FIELD(TYPE, NAME, DEFAULT, ...)                                                          \
  private:                                                                                                          \
-  friend struct ::hf3fs::refl::Helper;                                                                             \
+  friend struct ::nextfs::refl::Helper;                                                                             \
   struct T##NAME : std::type_identity<REFL_NOW> {};                                                                \
   TYPE NAME##_ = DEFAULT;                                                                                          \
                                                                                                                    \
@@ -33,24 +33,24 @@
   const auto &NAME() const { return NAME##_; }                                                                     \
                                                                                                                    \
  protected:                                                                                                        \
-  constexpr auto T##NAME()->::hf3fs::thief::steal<struct T##NAME, std::decay_t<decltype(*this)>>;                  \
+  constexpr auto T##NAME()->::nextfs::thief::steal<struct T##NAME, std::decay_t<decltype(*this)>>;                  \
   REFL_ADD_SAFE(                                                                                                   \
-      (::hf3fs::serde::FieldInfo<#NAME,                                                                            \
-                                 &::hf3fs::thief::retrieve<struct T##NAME>::NAME##_ __VA_OPT__(, __VA_ARGS__)>{}), \
+      (::nextfs::serde::FieldInfo<#NAME,                                                                            \
+                                 &::nextfs::thief::retrieve<struct T##NAME>::NAME##_ __VA_OPT__(, __VA_ARGS__)>{}), \
       typename T##NAME::type)
 
 #define SERDE_STRUCT_TYPED_FIELD(TYPE, NAME, DEFAULT, ...)                                                             \
  private:                                                                                                              \
-  friend struct ::hf3fs::refl::Helper;                                                                                 \
+  friend struct ::nextfs::refl::Helper;                                                                                 \
   struct T##NAME : std::type_identity<REFL_NOW> {};                                                                    \
                                                                                                                        \
  public:                                                                                                               \
   TYPE NAME = DEFAULT;                                                                                                 \
                                                                                                                        \
  protected:                                                                                                            \
-  constexpr auto T##NAME()->::hf3fs::thief::steal<struct T##NAME, std::decay_t<decltype(*this)>>;                      \
+  constexpr auto T##NAME()->::nextfs::thief::steal<struct T##NAME, std::decay_t<decltype(*this)>>;                      \
   REFL_ADD_SAFE(                                                                                                       \
-      (::hf3fs::serde::FieldInfo<#NAME, &::hf3fs::thief::retrieve<struct T##NAME>::NAME __VA_OPT__(, __VA_ARGS__)>{}), \
+      (::nextfs::serde::FieldInfo<#NAME, &::nextfs::thief::retrieve<struct T##NAME>::NAME __VA_OPT__(, __VA_ARGS__)>{}), \
       typename T##NAME::type)
 
 #define SERDE_CLASS_FIELD(NAME, DEFAULT, ...) \
@@ -59,7 +59,7 @@
 #define SERDE_STRUCT_FIELD(NAME, DEFAULT, ...) \
   SERDE_STRUCT_TYPED_FIELD(std::decay_t<decltype(DEFAULT)>, NAME, DEFAULT __VA_OPT__(, __VA_ARGS__))
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 template <NameWrapper Name, auto Getter, auto Checker = nullptr>
 struct FieldInfo {
@@ -139,10 +139,10 @@ template <typename T>
 struct DefaultConstructor<Result<T>> {
   static Result<T> construct() { return T{}; }
 };
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde
 
 template <>
-struct hf3fs::serde::SerdeMethod<hf3fs::Varint32> {
+struct nextfs::serde::SerdeMethod<nextfs::Varint32> {
   static auto serialize(const Varint32 &o, auto &out) {
     constexpr int B = 128;
     uint8_t buf[5];
@@ -191,7 +191,7 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Varint32> {
 };
 
 template <>
-struct hf3fs::serde::SerdeMethod<hf3fs::Varint64> {
+struct nextfs::serde::SerdeMethod<nextfs::Varint64> {
   static auto serialize(const Varint64 &o, auto &out) {
     static const int B = 128;
     uint8_t buf[10];
@@ -225,7 +225,7 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Varint64> {
   static uint64_t serdeToReadable(Varint64 o) { return o; }
 };
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 enum class Optional : uint8_t { NullOpt, HasValue };
 struct VariantIndex {
@@ -876,13 +876,13 @@ concept Serializable = requires(const T &o) {
   toJsonString(o);
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde
 
 template <>
 #ifdef __clang__
-struct ::hf3fs::serde::SerdeMethod<::hf3fs::Void> {
+struct ::nextfs::serde::SerdeMethod<::nextfs::Void> {
 #else  // gcc rejects a global-qualified class name here
-struct hf3fs::serde::SerdeMethod<hf3fs::Void> {
+struct nextfs::serde::SerdeMethod<nextfs::Void> {
 #endif
   static constexpr auto serialize(Void, auto &&) {}                 // DO NOTHING.
   static Result<Void> deserialize(Void, auto &) { return Void{}; }  // DO NOTHING.
@@ -891,9 +891,9 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Void> {
 
 template <>
 #ifdef __clang__
-struct ::hf3fs::serde::SerdeMethod<::hf3fs::Status> {
+struct ::nextfs::serde::SerdeMethod<::nextfs::Status> {
 #else  // gcc rejects a global-qualified class name here
-struct hf3fs::serde::SerdeMethod<hf3fs::Status> {
+struct nextfs::serde::SerdeMethod<nextfs::Status> {
 #endif
   static constexpr auto serialize(const Status &status, auto &out) {
     std::optional<std::string_view> msg = std::nullopt;
@@ -937,11 +937,11 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Status> {
 
 template <class T>
 #ifdef __clang__
-struct ::hf3fs::serde::SerdeMethod<::hf3fs::Result<T>> {
+struct ::nextfs::serde::SerdeMethod<::nextfs::Result<T>> {
 #else  // gcc rejects a global-qualified class name here
-struct hf3fs::serde::SerdeMethod<hf3fs::Result<T>> {
+struct nextfs::serde::SerdeMethod<nextfs::Result<T>> {
 #endif
-  static auto serialize(const ::hf3fs::Result<T> &result, auto &out) {
+  static auto serialize(const ::nextfs::Result<T> &result, auto &out) {
     bool hasValue = result.hasValue();
     if (hasValue) {
       serde::serialize(result.value(), out);
@@ -951,7 +951,7 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Result<T>> {
     out.value(hasValue);
   }
 
-  static auto serializeReadable(const ::hf3fs::Result<T> &result, auto &out) {
+  static auto serializeReadable(const ::nextfs::Result<T> &result, auto &out) {
     auto start = out.tableBegin(false);
     {
       if (result.hasValue()) {
@@ -965,7 +965,7 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Result<T>> {
     out.tableEnd(start);
   }
 
-  static Result<Void> deserialize(::hf3fs::Result<T> &result, auto &&in) {
+  static Result<Void> deserialize(::nextfs::Result<T> &result, auto &&in) {
     bool hasValue = false;
     RETURN_AND_LOG_ON_ERROR(serde::deserialize(hasValue, in));
     if (hasValue) {
@@ -982,15 +982,15 @@ struct hf3fs::serde::SerdeMethod<hf3fs::Result<T>> {
 };
 
 template <>
-struct hf3fs::serde::SerdeMethod<hf3fs::Path> {
-  static auto serdeTo(const hf3fs::Path &p) { return p.string(); }
-  static Result<hf3fs::Path> serdeFrom(std::string_view str) { return hf3fs::Path{std::string{str}}; }
+struct nextfs::serde::SerdeMethod<nextfs::Path> {
+  static auto serdeTo(const nextfs::Path &p) { return p.string(); }
+  static Result<nextfs::Path> serdeFrom(std::string_view str) { return nextfs::Path{std::string{str}}; }
 };
 
 FMT_BEGIN_NAMESPACE
 
-template <::hf3fs::serde::SerdeType T>
-requires(::hf3fs::serde::SerializableToJson<T>) struct formatter<T> : formatter<std::string_view> {
+template <::nextfs::serde::SerdeType T>
+requires(::nextfs::serde::SerializableToJson<T>) struct formatter<T> : formatter<std::string_view> {
   detail::dynamic_format_specs<char> specs_;
   /* Copy from https://fmt.dev/latest/api.html#formatting-user-defined-types */
   template <typename ParseContext>
@@ -1004,7 +1004,7 @@ requires(::hf3fs::serde::SerializableToJson<T>) struct formatter<T> : formatter<
   auto format(const T &t, FormatContext &ctx) const {
     bool debug = specs_.type == presentation_type::debug;
     return formatter<std::string_view>::format(
-        hf3fs::serde::toJsonString(t, debug /*sortKeys*/, debug /*prettyFormatting*/),
+        nextfs::serde::toJsonString(t, debug /*sortKeys*/, debug /*prettyFormatting*/),
         ctx);
   }
 };

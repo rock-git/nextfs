@@ -5,7 +5,7 @@
 
 #include "common/monitor/Recorder.h"
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 
 monitor::ValueRecorder currentCoroutinesNum{"common.coroutines_num.current", std::nullopt, false};
@@ -90,4 +90,4 @@ void DynamicCoroutinesPool::afterCoroutineStop() {
   }
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs

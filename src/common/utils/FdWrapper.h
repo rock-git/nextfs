@@ -6,7 +6,7 @@
 
 #include "common/utils/Coroutine.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 class FdWrapper {
  public:
@@ -50,14 +50,14 @@ class FdWrapper {
   int fd_ = kInvalidFd;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::FdWrapper> : formatter<int> {
+struct formatter<nextfs::FdWrapper> : formatter<int> {
   template <typename FormatContext>
-  auto format(const hf3fs::FdWrapper &val, FormatContext &ctx) const {
+  auto format(const nextfs::FdWrapper &val, FormatContext &ctx) const {
     return formatter<int>::format(static_cast<int>(val), ctx);
   }
 };

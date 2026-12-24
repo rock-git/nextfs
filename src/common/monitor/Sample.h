@@ -6,7 +6,7 @@
 #include <string_view>
 #include <utility>
 
-namespace hf3fs::monitor {
+namespace nextfs::monitor {
 
 class TagSet {
  public:
@@ -36,4 +36,4 @@ inline TagSet threadTagSet(const std::string_view &threadName) {
   return TagSet::create("thread", std::string{threadName});
 }
 
-}  // namespace hf3fs::monitor
+}  // namespace nextfs::monitor

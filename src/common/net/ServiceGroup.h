@@ -15,7 +15,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class ServiceGroup : public folly::MoveOnly {
  public:
@@ -85,4 +85,4 @@ class ServiceGroup : public folly::MoveOnly {
   folly::SemiFuture<Void> future_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

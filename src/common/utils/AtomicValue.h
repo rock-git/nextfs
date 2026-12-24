@@ -2,7 +2,7 @@
 
 #include <atomic>
 
-namespace hf3fs {
+namespace nextfs {
 
 // Wrapper of atomic value, support copy.
 template <class T>
@@ -34,4 +34,4 @@ class AtomicValue {
   std::atomic<T> value_;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

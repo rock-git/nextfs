@@ -14,7 +14,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/String.h"
 
-namespace hf3fs {
+namespace nextfs {
 struct Uuid : boost::uuids::uuid {
   using is_serde_copyable = void;
   static thread_local boost::uuids::random_generator uuidGenerator;
@@ -50,19 +50,19 @@ struct Uuid : boost::uuids::uuid {
 
   static Result<Uuid> serdeFromReadable(std::string_view str) { return fromHexString(str); }
 };
-}  // namespace hf3fs
+}  // namespace nextfs
 
 template <>
-struct std::hash<hf3fs::Uuid> {
-  size_t operator()(const hf3fs::Uuid &uuid) const;
+struct std::hash<nextfs::Uuid> {
+  size_t operator()(const nextfs::Uuid &uuid) const;
 };
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::Uuid> : formatter<std::string_view> {
+struct formatter<nextfs::Uuid> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::Uuid &uuid, FormatContext &ctx) const {
+  auto format(const nextfs::Uuid &uuid, FormatContext &ctx) const {
     return formatter<std::string_view>::format(uuid.toHexString(), ctx);
   }
 };

@@ -6,9 +6,9 @@
 
 #include "common/utils/Status.h"
 
-#define RETURN_ERROR(result) return hf3fs::makeError(std::move(result.error()))
+#define RETURN_ERROR(result) return nextfs::makeError(std::move(result.error()))
 
-#define MAKE_ERROR_F(code, ...) hf3fs::makeError((code), fmt::format(__VA_ARGS__))
+#define MAKE_ERROR_F(code, ...) nextfs::makeError((code), fmt::format(__VA_ARGS__))
 
 #define CO_RETURN_ON_ERROR_WRAP(originResult, code, fmt_str, ...)                                                 \
   do {                                                                                                            \
@@ -80,10 +80,10 @@
   do {                                                                                               \
     assert(result.hasError());                                                                       \
     if (result.error().message().empty())                                                            \
-      co_return hf3fs::makeError(result.error().code(),                                              \
+      co_return nextfs::makeError(result.error().code(),                                              \
                                  fmt::format("{}:{}, '{}' has error", __FILE__, __LINE__, #result)); \
     else                                                                                             \
-      co_return hf3fs::makeError(std::move(result.error()));                                         \
+      co_return nextfs::makeError(std::move(result.error()));                                         \
   } while (0)
 
 #define CO_RETURN_ON_ERROR(result)      \
@@ -113,7 +113,7 @@
 #define CO_INLINE_TYPED_RUN(TYPE, code_block) [&]() -> CoTask<TYPE> code_block()
 #define INLINE_RUN(code_block) [&] code_block()
 
-namespace hf3fs {
+namespace nextfs {
 template <typename T>
 using Result = folly::Expected<T, Status>;
 
@@ -135,7 +135,7 @@ template <typename T>
   return result.hasError() ? result.error().code() : StatusCode::kOK;
 }
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
@@ -148,19 +148,19 @@ struct formatter<folly::Unit> : formatter<std::string_view> {
 };
 
 template <typename T>
-struct formatter<hf3fs::Result<T>> : formatter<T> {
+struct formatter<nextfs::Result<T>> : formatter<T> {
   template <typename FormatContext>
-  auto format(const hf3fs::Result<T> &result, FormatContext &ctx) const {
+  auto format(const nextfs::Result<T> &result, FormatContext &ctx) const {
     if (result.hasError()) return fmt::format_to(ctx.out(), "{}", result.error());
     return formatter<T>::format(result.value(), ctx);
   }
 };
 
 template <>
-struct formatter<folly::Unexpected<hf3fs::Status>> : formatter<hf3fs::Status> {
+struct formatter<folly::Unexpected<nextfs::Status>> : formatter<nextfs::Status> {
   template <typename FormatContext>
-  auto format(const folly::Unexpected<hf3fs::Status> &status, FormatContext &ctx) const {
-    return formatter<hf3fs::Status>::format(status.error(), ctx);
+  auto format(const folly::Unexpected<nextfs::Status> &status, FormatContext &ctx) const {
+    return formatter<nextfs::Status>::format(status.error(), ctx);
   }
 };
 

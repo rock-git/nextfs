@@ -3,7 +3,7 @@
 #include <fmt/format.h>
 #include <optional>
 
-namespace hf3fs {
+namespace nextfs {
 template <typename T>
 inline std::optional<std::decay_t<T>> makeOptional(const T *ptr) {
   if (ptr) return std::make_optional<T>(*ptr);
@@ -28,14 +28,14 @@ struct OptionalFmt {
 
   const std::optional<T> &val_;
 };
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <typename T>
-struct formatter<hf3fs::OptionalFmt<T>> : formatter<T> {
+struct formatter<nextfs::OptionalFmt<T>> : formatter<T> {
   template <typename FormatContext>
-  auto format(const hf3fs::OptionalFmt<T> &op, FormatContext &ctx) const {
+  auto format(const nextfs::OptionalFmt<T> &op, FormatContext &ctx) const {
     if (op.val_.has_value()) {
       return fmt::format_to(ctx.out(), "{}", *op.val_);
     } else {

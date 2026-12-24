@@ -12,7 +12,7 @@
 #include <folly/system/ThreadId.h>
 #include <folly/system/ThreadName.h>
 
-namespace hf3fs {
+namespace nextfs {
 namespace {
 using namespace folly;
 
@@ -152,12 +152,12 @@ class StreamHandlerFactory : public LogHandlerFactory {
   }
 };
 }  // namespace
-}  // namespace hf3fs
+}  // namespace nextfs
 
 namespace folly {
 // Overrides folly's weak default (LoggerDB.cpp), so even logs before main() use the hf3fs format.
 void initializeLoggerDB(LoggerDB &db) {
-  db.registerHandlerFactory(std::make_unique<hf3fs::StreamHandlerFactory>());
+  db.registerHandlerFactory(std::make_unique<nextfs::StreamHandlerFactory>());
   db.updateConfig(LogConfig({{"default", LogHandlerConfig("stream", {{"stream", "stderr"}, {"async", "false"}})}},
                             {{"", LogCategoryConfig(kDefaultLogLevel, false, {"default"})}}));
 }

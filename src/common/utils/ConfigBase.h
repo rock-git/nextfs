@@ -28,7 +28,7 @@
 
 DECLARE_string(cfg);
 
-namespace hf3fs {
+namespace nextfs {
 
 /*
  * ConfigBase class with macro.
@@ -50,7 +50,7 @@ namespace hf3fs {
   cls name##_;                                                                                               \
   [[maybe_unused]] bool name##Insert_ = [this]() {                                                           \
     using Self = std::decay_t<decltype(*this)>;                                                              \
-    ConfigBase<Self>::sections_[#name] = reinterpret_cast<::hf3fs::config::IConfig Self::*>(&Self::name##_); \
+    ConfigBase<Self>::sections_[#name] = reinterpret_cast<::nextfs::config::IConfig Self::*>(&Self::name##_); \
     __VA_OPT__(__VA_ARGS__(name##_);)                                                                        \
     return true;                                                                                             \
   }()
@@ -77,7 +77,7 @@ namespace hf3fs {
   size_t name##Length_ = [this]() {                                                             \
     using Self = std::decay_t<decltype(*this)>;                                                 \
     ConfigBase<Self>::lengths_[#name] = reinterpret_cast<size_t Self::*>(&Self::name##Length_); \
-    auto base = reinterpret_cast<::hf3fs::config::IConfig Self::*>(&Self::name##_);             \
+    auto base = reinterpret_cast<::nextfs::config::IConfig Self::*>(&Self::name##_);             \
     static_assert(sizeof(base) == sizeof(uintptr_t), "sizeof(base) != sizeof(uintptr_t)");      \
     for (auto i = 0ul; i < k_capacity_##name; ++i) {                                            \
       ConfigBase<Self>::sections_[fmt::format(#name "#{}", i)] = base;                          \
@@ -95,8 +95,8 @@ namespace hf3fs {
 
 #define CONFIG_ADD_ITEM(name, defaultValue, supportHotUpdated, ...) /* optional parameter: checker */   \
  private:                                                                                               \
-  using T##name = ::hf3fs::config::ValueType<std::decay_t<decltype(defaultValue)>>;                     \
-  using R##name = ::hf3fs::config::ReturnType<T##name>;                                                 \
+  using T##name = ::nextfs::config::ValueType<std::decay_t<decltype(defaultValue)>>;                     \
+  using R##name = ::nextfs::config::ReturnType<T##name>;                                                 \
                                                                                                         \
  public:                                                                                                \
   auto name##_getter() const {                                                                          \
@@ -106,9 +106,9 @@ namespace hf3fs {
   bool set_##name(R##name value) { return name##_.checkAndSet(value); }                                 \
                                                                                                         \
  private:                                                                                               \
-  ::hf3fs::config::Item<T##name> name##_ = ::hf3fs::config::Item<T##name>(#name, defaultValue, [this] { \
+  ::nextfs::config::Item<T##name> name##_ = ::nextfs::config::Item<T##name>(#name, defaultValue, [this] { \
     using Self = std::decay_t<decltype(*this)>;                                                         \
-    ConfigBase<Self>::items_[#name] = reinterpret_cast<::hf3fs::config::IItem Self::*>(&Self::name##_); \
+    ConfigBase<Self>::items_[#name] = reinterpret_cast<::nextfs::config::IItem Self::*>(&Self::name##_); \
     return supportHotUpdated;                                                                           \
   }() __VA_OPT__(, ) __VA_ARGS__)
 
@@ -910,14 +910,14 @@ inline bool checkEmpty(const C &c) {
 }
 }  // namespace ConfigCheckers
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::config::IConfig> : formatter<std::string_view> {
+struct formatter<nextfs::config::IConfig> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::config::IConfig &config, FormatContext &ctx) const {
+  auto format(const nextfs::config::IConfig &config, FormatContext &ctx) const {
     return formatter<std::string_view>::format(config.toString(), ctx);
   }
 };

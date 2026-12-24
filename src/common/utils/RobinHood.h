@@ -388,8 +388,8 @@ class BulkPoolAllocator {
   void reset() noexcept {
     while (mListForFree) {
       T *tmp = *mListForFree;
-      ROBIN_HOOD_LOG("hf3fs::memory::deallocate")
-      hf3fs::memory::deallocate(mListForFree);
+      ROBIN_HOOD_LOG("nextfs::memory::deallocate")
+      nextfs::memory::deallocate(mListForFree);
       mListForFree = reinterpret_cast_no_cast_align_warning<T **>(tmp);
     }
     mHead = nullptr;
@@ -424,8 +424,8 @@ class BulkPoolAllocator {
     // calculate number of available elements in ptr
     if (numBytes < ALIGNMENT + ALIGNED_SIZE) {
       // not enough data for at least one element. Free and return.
-      ROBIN_HOOD_LOG("hf3fs::memory::deallocate")
-      hf3fs::memory::deallocate(ptr);
+      ROBIN_HOOD_LOG("nextfs::memory::deallocate")
+      nextfs::memory::deallocate(ptr);
     } else {
       ROBIN_HOOD_LOG("add to buffer")
       add(ptr, numBytes);
@@ -489,9 +489,9 @@ class BulkPoolAllocator {
 
     // alloc new memory: [prev |T, T, ... T]
     size_t const bytes = ALIGNMENT + ALIGNED_SIZE * numElementsToAlloc;
-    ROBIN_HOOD_LOG("hf3fs::memory::allocate " << bytes << " = " << ALIGNMENT << " + " << ALIGNED_SIZE << " * "
+    ROBIN_HOOD_LOG("nextfs::memory::allocate " << bytes << " = " << ALIGNMENT << " + " << ALIGNED_SIZE << " * "
                                               << numElementsToAlloc)
-    add(assertNotNull<std::bad_alloc>(hf3fs::memory::allocate(bytes)), bytes);
+    add(assertNotNull<std::bad_alloc>(nextfs::memory::allocate(bytes)), bytes);
     return mHead;
   }
 
@@ -524,8 +524,8 @@ template <typename T, size_t MinSize, size_t MaxSize>
 struct NodeAllocator<T, MinSize, MaxSize, true> {
   // we are not using the data, so just free it.
   void addOrFree(void *ptr, size_t ROBIN_HOOD_UNUSED(numBytes) /*unused*/) noexcept {
-    ROBIN_HOOD_LOG("hf3fs::memory::deallocate")
-    hf3fs::memory::deallocate(ptr);
+    ROBIN_HOOD_LOG("nextfs::memory::deallocate")
+    nextfs::memory::deallocate(ptr);
   }
 };
 
@@ -1525,10 +1525,10 @@ class Table
       auto const numElementsWithBuffer = calcNumElementsWithBuffer(o.mMask + 1);
       auto const numBytesTotal = calcNumBytesTotal(numElementsWithBuffer);
 
-      ROBIN_HOOD_LOG("hf3fs::memory::allocate " << numBytesTotal << " = calcNumBytesTotal(" << numElementsWithBuffer
+      ROBIN_HOOD_LOG("nextfs::memory::allocate " << numBytesTotal << " = calcNumBytesTotal(" << numElementsWithBuffer
                                                 << ")")
       mHashMultiplier = o.mHashMultiplier;
-      mKeyVals = static_cast<Node *>(detail::assertNotNull<std::bad_alloc>(hf3fs::memory::allocate(numBytesTotal)));
+      mKeyVals = static_cast<Node *>(detail::assertNotNull<std::bad_alloc>(nextfs::memory::allocate(numBytesTotal)));
       // no need for calloc because clonData does memcpy
       mInfo = reinterpret_cast<uint8_t *>(mKeyVals + numElementsWithBuffer);
       mNumElements = o.mNumElements;
@@ -1576,15 +1576,15 @@ class Table
       // no luck: we don't have the same array size allocated, so we need to realloc.
       if (0 != mMask) {
         // only deallocate if we actually have data!
-        ROBIN_HOOD_LOG("hf3fs::memory::deallocate")
-        hf3fs::memory::deallocate(mKeyVals);
+        ROBIN_HOOD_LOG("nextfs::memory::deallocate")
+        nextfs::memory::deallocate(mKeyVals);
       }
 
       auto const numElementsWithBuffer = calcNumElementsWithBuffer(o.mMask + 1);
       auto const numBytesTotal = calcNumBytesTotal(numElementsWithBuffer);
-      ROBIN_HOOD_LOG("hf3fs::memory::allocate " << numBytesTotal << " = calcNumBytesTotal(" << numElementsWithBuffer
+      ROBIN_HOOD_LOG("nextfs::memory::allocate " << numBytesTotal << " = calcNumBytesTotal(" << numElementsWithBuffer
                                                 << ")")
-      mKeyVals = static_cast<Node *>(detail::assertNotNull<std::bad_alloc>(hf3fs::memory::allocate(numBytesTotal)));
+      mKeyVals = static_cast<Node *>(detail::assertNotNull<std::bad_alloc>(nextfs::memory::allocate(numBytesTotal)));
 
       // no need for calloc here because cloneData performs a memcpy.
       mInfo = reinterpret_cast<uint8_t *>(mKeyVals + numElementsWithBuffer);
@@ -2168,7 +2168,7 @@ class Table
       if (oldKeyVals != reinterpret_cast_no_cast_align_warning<Node *>(&mMask)) {
         // don't destroy old data: put it into the pool instead
         if (forceFree) {
-          hf3fs::memory::deallocate(oldKeyVals);
+          nextfs::memory::deallocate(oldKeyVals);
         } else {
           DataPool::addOrFree(oldKeyVals, calcNumBytesTotal(oldMaxElementsWithBuffer));
         }
@@ -2259,7 +2259,7 @@ class Table
     // malloc & zero mInfo. Faster than calloc everything.
     auto const numBytesTotal = calcNumBytesTotal(numElementsWithBuffer);
     ROBIN_HOOD_LOG("std::calloc " << numBytesTotal << " = calcNumBytesTotal(" << numElementsWithBuffer << ")")
-    mKeyVals = reinterpret_cast<Node *>(detail::assertNotNull<std::bad_alloc>(hf3fs::memory::allocate(numBytesTotal)));
+    mKeyVals = reinterpret_cast<Node *>(detail::assertNotNull<std::bad_alloc>(nextfs::memory::allocate(numBytesTotal)));
     mInfo = reinterpret_cast<uint8_t *>(mKeyVals + numElementsWithBuffer);
     std::memset(mInfo, 0, numBytesTotal - numElementsWithBuffer * sizeof(Node));
 
@@ -2402,8 +2402,8 @@ class Table
     // reports a compile error: attempt to free a non-heap object 'fm'
     // [-Werror=free-nonheap-object]
     if (mKeyVals != reinterpret_cast_no_cast_align_warning<Node *>(&mMask)) {
-      ROBIN_HOOD_LOG("hf3fs::memory::deallocate")
-      hf3fs::memory::deallocate(mKeyVals);
+      ROBIN_HOOD_LOG("nextfs::memory::deallocate")
+      nextfs::memory::deallocate(mKeyVals);
     }
   }
 

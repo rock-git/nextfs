@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdlib>
 
-namespace hf3fs::memory {
+namespace nextfs::memory {
 
 inline void *allocate(size_t size) { return std::malloc(size); }
 
@@ -17,4 +17,4 @@ inline void *memalign(size_t alignment, size_t size) {
   return rc == 0 ? (errno = 0, ptr) : (errno = rc, nullptr);
 }
 
-}  // namespace hf3fs::memory
+}  // namespace nextfs::memory

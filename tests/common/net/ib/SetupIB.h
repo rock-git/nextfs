@@ -7,7 +7,7 @@
 #include "common/utils/ConfigBase.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 
 class SetupIB : public ::testing::Test {
  public:
@@ -22,7 +22,7 @@ class SetupIB : public ::testing::Test {
 
   static bool ibAvailable() { return !IBDevice::all().empty(); }
 #define REQUIRE_IB() \
-  if (!::hf3fs::net::test::SetupIB::ibAvailable()) GTEST_SKIP() << "no RDMA device"
+  if (!::nextfs::net::test::SetupIB::ibAvailable()) GTEST_SKIP() << "no RDMA device"
 };
 
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

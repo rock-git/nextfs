@@ -2,7 +2,7 @@
 
 #include <type_traits>
 
-namespace hf3fs::thief {
+namespace nextfs::thief {
 namespace detail {
 
 template <typename Tag>
@@ -31,4 +31,4 @@ using steal = decltype(detail::StealType<Tag, Store>{});
 template <typename Tag>
 using retrieve = typename decltype(ADL(detail::Bridge<Tag>{}))::type;
 
-}  // namespace hf3fs::thief
+}  // namespace nextfs::thief

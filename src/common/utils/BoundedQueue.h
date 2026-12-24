@@ -6,7 +6,7 @@
 #include <folly/coro/Task.h>
 #include <folly/fibers/Semaphore.h>
 
-namespace hf3fs {
+namespace nextfs {
 
 template <typename T>
 class BoundedQueue {
@@ -99,4 +99,4 @@ class BoundedQueue {
   folly::fibers::Semaphore dequeueSemaphore_;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

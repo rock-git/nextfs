@@ -11,8 +11,8 @@ Network and RPC library extracted from [3FS](https://github.com/deepseek-ai/3FS)
 `common/net` (TCP / RDMA / unix transports, event loop, server, client) and `common/serde`
 (serialization and the `SERDE_SERVICE` RPC framework), plus the few `common/utils` pieces they need.
 
-Exported from 3FS commit `UPSTREAM_COMMIT`. Include paths (`common/...`) and the `hf3fs::` namespace are unchanged,
-so the wire protocol is the same as 3FS and 3FS fixes can be re-applied with `scripts/sync_upstream.sh`.
+Exported from 3FS commit `UPSTREAM_COMMIT`. Include paths (`common/...`) are unchanged, the namespace is `nextfs::`
+(upstream: `hf3fs::`), and the wire protocol is the same as 3FS and 3FS fixes can be re-applied with `scripts/sync_upstream.sh`.
 
 ## Build
 

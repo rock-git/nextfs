@@ -6,7 +6,7 @@
 #include "common/net/ib/IBDevice.h"
 #include "common/utils/LogCommands.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 Server::Server(const Config &config)
     : config_(config),
@@ -113,4 +113,4 @@ std::vector<flat::ServiceGroupInfo> Server::getServiceGroupInfos() const {
   return infos;
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -7,7 +7,7 @@
 #include "common/serde/Serde.h"
 #include "common/utils/Nameof.hpp"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 template <class T>
 class VisitOut {
@@ -66,4 +66,4 @@ inline void visit(auto &&t, VisitOut<O> &out) {
   }
 }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

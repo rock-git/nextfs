@@ -5,11 +5,11 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Reflection.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 struct UserRequestOptions;
 }
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 template <NameWrapper NAME, uint32_t ID>
 struct ServiceBase {
@@ -40,9 +40,9 @@ struct ServiceWrapper {
   static constexpr uint16_t kServiceID = Service<void>::kServiceID;
 
  protected:
-  friend struct ::hf3fs::refl::Helper;
+  friend struct ::nextfs::refl::Helper;
   template <class U = T>
-  static auto CollectField(::hf3fs::refl::Rank<> rank) -> refl::Helper::FieldInfoList<Service<U>>;
+  static auto CollectField(::nextfs::refl::Rank<> rank) -> refl::Helper::FieldInfoList<Service<U>>;
 };
 
 template <class T, class C, auto DEFAULT = nullptr>
@@ -81,7 +81,7 @@ class MethodExtractor {
 
 #define SERDE_SERVICE_2(STRUCT_NAME, SERVICE_NAME, ID) \
   template <class T = void>                            \
-  struct STRUCT_NAME : public ::hf3fs::serde::ServiceBase<#SERVICE_NAME, ID>
+  struct STRUCT_NAME : public ::nextfs::serde::ServiceBase<#SERVICE_NAME, ID>
 
 #define SERDE_SERVICE_METHOD(NAME, ID, REQ, RSP)  \
   SERDE_SERVICE_METHOD_SENDER(NAME, ID, REQ, RSP) \
@@ -94,8 +94,8 @@ class MethodExtractor {
   template <class Context>                                                                                 \
   static CoTryTask<RSP> NAME(Context &ctx,                                                                 \
                              const REQ &req,                                                               \
-                             const ::hf3fs::net::UserRequestOptions *options = nullptr,                    \
-                             ::hf3fs::serde::Timestamp * timestamp = nullptr) {                            \
+                             const ::nextfs::net::UserRequestOptions *options = nullptr,                    \
+                             ::nextfs::serde::Timestamp * timestamp = nullptr) {                            \
     co_return co_await ctx.template call<kServiceNameWrapper, #NAME, REQ, RSP, kServiceID, ID>(req,        \
                                                                                                options,    \
                                                                                                timestamp); \
@@ -104,8 +104,8 @@ class MethodExtractor {
   template <class Context>                                                                                 \
   static Result<RSP> NAME##Sync(Context &ctx,                                                              \
                                 const REQ &req,                                                            \
-                                const ::hf3fs::net::UserRequestOptions *options = nullptr,                 \
-                                ::hf3fs::serde::Timestamp * timestamp = nullptr) {                         \
+                                const ::nextfs::net::UserRequestOptions *options = nullptr,                 \
+                                ::nextfs::serde::Timestamp * timestamp = nullptr) {                         \
     return ctx.template callSync<kServiceNameWrapper, #NAME "Sync", REQ, RSP, kServiceID, ID>(req,         \
                                                                                               options,     \
                                                                                               timestamp);  \
@@ -114,16 +114,16 @@ class MethodExtractor {
 #define SERDE_SERVICE_METHOD_REFL(NAME, ID, REQ, RSP)                                                 \
  private:                                                                                             \
   struct MethodId##ID : std::type_identity<REFL_NOW> {};                                              \
-  static auto CollectField(::hf3fs::refl::Rank<std::tuple_size_v<typename MethodId##ID::type> + 1>) { \
+  static auto CollectField(::nextfs::refl::Rank<std::tuple_size_v<typename MethodId##ID::type> + 1>) { \
     if constexpr (std::is_void_v<T>) {                                                                \
-      return ::hf3fs::refl::Append_t<typename MethodId##ID::type,                                     \
-                                     ::hf3fs::serde::MethodInfo<#NAME, T, REQ, RSP, ID, nullptr>>{};  \
+      return ::nextfs::refl::Append_t<typename MethodId##ID::type,                                     \
+                                     ::nextfs::serde::MethodInfo<#NAME, T, REQ, RSP, ID, nullptr>>{};  \
     } else {                                                                                          \
-      return ::hf3fs::refl::Append_t<typename MethodId##ID::type,                                     \
-                                     ::hf3fs::serde::MethodInfo<#NAME, T, REQ, RSP, ID, &T::NAME>>{}; \
+      return ::nextfs::refl::Append_t<typename MethodId##ID::type,                                     \
+                                     ::nextfs::serde::MethodInfo<#NAME, T, REQ, RSP, ID, &T::NAME>>{}; \
     }                                                                                                 \
   }                                                                                                   \
-  friend struct ::hf3fs::refl::Helper
+  friend struct ::nextfs::refl::Helper
 
 #define SERDE_SERVICE_CLIENT(CLIENT_NAME, BASE_NAME)                                                  \
   template <class T = void>                                                                           \
@@ -134,8 +134,8 @@ class MethodExtractor {
     template <NameWrapper name, typename Context, typename Req>                                       \
     static auto send(Context &ctx,                                                                    \
                      const Req &req,                                                                  \
-                     const ::hf3fs::net::UserRequestOptions *options = nullptr,                       \
-                     ::hf3fs::serde::Timestamp *timestamp = nullptr) {                                \
+                     const ::nextfs::net::UserRequestOptions *options = nullptr,                       \
+                     ::nextfs::serde::Timestamp *timestamp = nullptr) {                                \
       auto handler = [&](auto type) requires(decltype(type)::name == name &&                          \
                                              std::is_same_v<Req, typename decltype(type)::ReqType>) { \
         using M = std::decay_t<decltype(type)>;                                                       \
@@ -146,8 +146,8 @@ class MethodExtractor {
                                  BASE_NAME<T>::kServiceID,                                            \
                                  M::id>(req, options, timestamp);                                     \
       };                                                                                              \
-      return ::hf3fs::refl::Helper::visit<BASE_NAME<T>>(std::move(handler));                          \
+      return ::nextfs::refl::Helper::visit<BASE_NAME<T>>(std::move(handler));                          \
     }                                                                                                 \
   }
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde

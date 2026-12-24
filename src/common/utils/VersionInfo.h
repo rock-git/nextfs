@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace hf3fs {
+namespace nextfs {
 
 struct VersionInfo {
   static std::string_view fullV0();
@@ -22,4 +22,4 @@ struct VersionInfo {
   static bool isReleaseBranch();
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

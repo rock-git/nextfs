@@ -13,7 +13,7 @@
 #include "tests/common/net/Echo.h"
 #include "tests/common/net/ib/SetupIB.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 namespace {
 
 class EchoServiceImpl : public serde::ServiceWrapper<EchoServiceImpl, Echo> {
@@ -95,4 +95,4 @@ TEST_F(TestProcessor, TooManyProcessingRequests) {
   }());
 }
 
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

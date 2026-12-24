@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <fmt/format.h>
 
-namespace hf3fs {
+namespace nextfs {
 
 struct Varint32 {
   uint32_t value;
@@ -16,14 +16,14 @@ struct Varint32 {
   operator uint32_t() const { return value; }
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::Varint32> : formatter<uint32_t> {
+struct formatter<nextfs::Varint32> : formatter<uint32_t> {
   template <typename FormatContext>
-  auto format(hf3fs::Varint32 val, FormatContext &ctx) const {
+  auto format(nextfs::Varint32 val, FormatContext &ctx) const {
     return formatter<uint32_t>::format(static_cast<uint32_t>(val), ctx);
   }
 };

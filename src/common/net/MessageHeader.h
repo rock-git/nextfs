@@ -8,7 +8,7 @@
 #include "common/net/Network.h"
 #include "common/utils/Size.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 constexpr uint32_t kMessageHeaderSize = 8u;
 constexpr uint8_t kSerdeMessageMagicNum = 0x86;
@@ -93,4 +93,4 @@ class MessageWrapper : folly::MoveOnly {
   IOBufPtr buf_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

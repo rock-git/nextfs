@@ -2,8 +2,8 @@
 
 #include "common/utils/String.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 struct PeerInfo {
   String str;
 };
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

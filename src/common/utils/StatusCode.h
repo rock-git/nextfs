@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace hf3fs {
+namespace nextfs {
 // NOTE: `StatusCode` is used as the namespace name so here we use `status_code_t` as the type name.
 using status_code_t = uint16_t;
 
@@ -44,4 +44,4 @@ StatusCodeType typeOf(status_code_t code);
 
 int toErrno(status_code_t code);
 }  // namespace StatusCode
-}  // namespace hf3fs
+}  // namespace nextfs

@@ -14,7 +14,7 @@
 #include "common/net/Network.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 static folly::ConcurrentHashMap<Address, RelativeTime> lastLogErrorTime;
 
@@ -225,4 +225,4 @@ Result<Void> TcpSocket::recvSync(folly::MutableByteRange buf, RelativeTime start
   return Void{};
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -6,7 +6,7 @@
 
 #include "RobinHoodUtils.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 template <class T, std::size_t N>
 class Shards {
@@ -31,4 +31,4 @@ class Shards {
   std::array<T, N> array_;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

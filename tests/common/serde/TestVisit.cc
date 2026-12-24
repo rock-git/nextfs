@@ -6,7 +6,7 @@
 #include "tests/GtestHelpers.h"
 
 template <>
-class hf3fs::serde::VisitOut<void> {
+class nextfs::serde::VisitOut<void> {
  public:
   auto tableBegin() { XLOGF(INFO, "start a table"); }
   void tableEnd() { XLOGF(INFO, "end a table"); }
@@ -18,7 +18,7 @@ class hf3fs::serde::VisitOut<void> {
   void value(auto &&value) { XLOGF(INFO, "value {}", nameof::nameof_full_type<std::decay_t<decltype(value)>>()); }
 };
 
-namespace hf3fs::test {
+namespace nextfs::test {
 namespace {
 
 enum class Type {
@@ -40,4 +40,4 @@ TEST(TestVist, Normal) {
 }
 
 }  // namespace
-}  // namespace hf3fs::test
+}  // namespace nextfs::test

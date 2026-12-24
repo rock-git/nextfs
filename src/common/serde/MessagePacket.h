@@ -6,7 +6,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 
 enum EssentialFlags : uint16_t {
   IsReq = (1 << 0),
@@ -69,21 +69,21 @@ struct MessagePacket {
   SERDE_STRUCT_FIELD(timestamp, std::optional<Timestamp>{});
 };
 
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde
 
 template <class T>
-requires(!std::is_same_v<T, hf3fs::Void>) struct hf3fs::serde::SerdeMethod<hf3fs::serde::PointerWrapper<T>> {
-  static void serialize(const hf3fs::serde::PointerWrapper<T> &payload, auto &out) {
+requires(!std::is_same_v<T, nextfs::Void>) struct nextfs::serde::SerdeMethod<nextfs::serde::PointerWrapper<T>> {
+  static void serialize(const nextfs::serde::PointerWrapper<T> &payload, auto &out) {
     auto size = out.tableBegin(false);
     serde::serialize(*payload.t, out);
     out.tableEnd(size);
   }
 
-  static void serializeReadable(const hf3fs::serde::PointerWrapper<T> &payload, auto &out) {
+  static void serializeReadable(const nextfs::serde::PointerWrapper<T> &payload, auto &out) {
     serde::serialize(*payload.t, out);
   }
 
-  static Result<Void> deserialize(hf3fs::serde::PointerWrapper<T> &, auto &) {
+  static Result<Void> deserialize(nextfs::serde::PointerWrapper<T> &, auto &) {
     return makeError(StatusCode::kSerdeNotContainer);
   }
 };

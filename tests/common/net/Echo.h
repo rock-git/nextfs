@@ -3,7 +3,7 @@
 #include "common/net/ib/RDMABuf.h"
 #include "common/serde/Service.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 
 struct EchoReq {
   SERDE_STRUCT_FIELD(val, std::string{});
@@ -29,4 +29,4 @@ SERDE_SERVICE(Echo, 86) {
   SERDE_SERVICE_METHOD(fail, 3, HelloReq, HelloRsp);
 };
 
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

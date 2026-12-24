@@ -14,12 +14,12 @@
 #include "common/utils/Duration.h"
 #include "common/utils/Size.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class IOWorker;
 
 // A wrapper of the underlying socket with read/write states.
-class Transport : public EventLoop::EventHandler, public hf3fs::enable_shared_from_this<Transport> {
+class Transport : public EventLoop::EventHandler, public nextfs::enable_shared_from_this<Transport> {
  protected:
   // not allowed to construct transport directly. use create instead.
   explicit Transport(std::unique_ptr<Socket> socket, IOWorker &io_worker, Address serverAddr);
@@ -148,4 +148,4 @@ class Transport : public EventLoop::EventHandler, public hf3fs::enable_shared_fr
 };
 using TransportPtr = std::shared_ptr<Transport>;
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

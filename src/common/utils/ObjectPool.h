@@ -9,7 +9,7 @@
 
 #include "common/utils/Size.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 template <class T, size_t NumTLSCachedItem = 64, size_t NumGlobalCachedItem = 64 * 64>
 class ObjectPool {
@@ -120,4 +120,4 @@ class ObjectPool {
   std::vector<Batch> global_;
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs

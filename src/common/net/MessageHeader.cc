@@ -2,7 +2,7 @@
 
 #include "common/net/Allocator.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 namespace {
 
 using InnerAllocator = net::Allocator<kMessageReadBufferSize, 64, 64 * 64>;  // at most 128MB in global cache.
@@ -31,4 +31,4 @@ IOBufPtr MessageWrapper::createFromRemain(size_t minSize) {
   return newBuf;
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

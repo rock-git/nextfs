@@ -14,7 +14,7 @@
 #include "common/utils/ObjectPool.h"
 #include "common/utils/ZSTD.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 /*
  * A buffer serialized by serde.
@@ -65,8 +65,8 @@ class SerdeBuffer {
     ptr->capacity_ = capacity;
 
     if (packet.timestamp.has_value()) {
-      auto timestamp = reinterpret_cast<hf3fs::serde::Timestamp *>(ptr->rawMsg() + ptr->header().size -
-                                                                   sizeof(hf3fs::serde::Timestamp));
+      auto timestamp = reinterpret_cast<nextfs::serde::Timestamp *>(ptr->rawMsg() + ptr->header().size -
+                                                                   sizeof(nextfs::serde::Timestamp));
       if (packet.isRequest()) {
         timestamp->clientSerialized = UtcClock::now().time_since_epoch().count();
       } else {
@@ -204,4 +204,4 @@ class MPSCWriteList {
   alignas(folly::hardware_destructive_interference_size) std::atomic<WriteItem *> head_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -1,6 +1,6 @@
 #include "common/net/Waiter.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 static int64_t nowMS() {
   using namespace std::chrono;
@@ -132,4 +132,4 @@ void Waiter::run() {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

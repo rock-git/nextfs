@@ -22,7 +22,7 @@
 #include "tests/GtestHelpers.h"
 #include "tests/common/net/ib/SetupIB.h"
 
-namespace hf3fs::serde::test {
+namespace nextfs::serde::test {
 namespace {
 
 struct EchoReq {
@@ -397,7 +397,7 @@ TEST_F(TestService, ClientContext) {
 }
 
 TEST_F(TestService, CallSync) {
-  using namespace hf3fs::net;
+  using namespace nextfs::net;
 
   // note: No IPoIB device in gitlab ci docker runner.
   std::array<Address::Type, 4> networks{Address::LOCAL, Address::TCP /*, Address::IPoIB */};
@@ -425,4 +425,4 @@ TEST_F(TestService, CallSync) {
 }
 
 }  // namespace
-}  // namespace hf3fs::serde::test
+}  // namespace nextfs::serde::test

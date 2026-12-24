@@ -2,7 +2,7 @@
 
 #include "Serde.h"
 
-namespace hf3fs::serde {
+namespace nextfs::serde {
 template <typename T>
 struct SerdeHelper {
   using Self = T;
@@ -40,6 +40,6 @@ struct SerdeHelper {
     }
   }
 };
-}  // namespace hf3fs::serde
+}  // namespace nextfs::serde
 
-#define DEFINE_SERDE_HELPER_STRUCT(name) struct name : public ::hf3fs::serde::SerdeHelper<name>
+#define DEFINE_SERDE_HELPER_STRUCT(name) struct name : public ::nextfs::serde::SerdeHelper<name>

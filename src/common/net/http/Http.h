@@ -5,7 +5,7 @@
 
 // Minimal HTTP/1.x support for the same-port status pages, see docs/http-sniff.md.
 // Only parses and formats bytes: no I/O, no routing.
-namespace hf3fs::net::http {
+namespace nextfs::net::http {
 
 // views into the receive buffer, valid while the buffer is.
 struct Request {
@@ -45,4 +45,4 @@ std::string formatResponse(const Response &rsp);
 
 std::string_view reasonPhrase(int status);
 
-}  // namespace hf3fs::net::http
+}  // namespace nextfs::net::http

@@ -9,7 +9,7 @@
 #include "String.h"
 #include "common/utils/MagicEnum.hpp"
 
-namespace hf3fs {
+namespace nextfs {
 template <typename T>
 requires(std::is_enum_v<T>) inline String toString(T t) { return String(magic_enum::enum_name(t)); }
 
@@ -53,4 +53,4 @@ String encodeOrderPreservedStrings(std::initializer_list<std::string_view> keys,
 Result<std::vector<String>> decodeOrderPreservedStrings(std::string_view key, bool mayContainNull);
 Result<Void> decodeOrderPreservedStrings(std::string_view key, bool mayContainNull, std::span<String> result);
 
-}  // namespace hf3fs
+}  // namespace nextfs

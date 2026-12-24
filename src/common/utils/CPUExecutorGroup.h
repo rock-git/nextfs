@@ -5,7 +5,7 @@
 #include "common/utils/ConfigBase.h"
 #include "common/utils/ConstructLog.h"
 
-namespace hf3fs {
+namespace nextfs {
 class CPUExecutorGroup {
  public:
   enum class ExecutorStrategy {
@@ -58,4 +58,4 @@ class CPUExecutorGroup {
   std::vector<std::unique_ptr<folly::CPUThreadPoolExecutor>> executors_;
   mutable std::atomic<size_t> next_{0};
 };
-}  // namespace hf3fs
+}  // namespace nextfs

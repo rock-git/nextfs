@@ -24,7 +24,7 @@
 #include "common/utils/Uuid.h"
 #include "common/utils/ZSTD.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class IOWorker;
 
@@ -281,4 +281,4 @@ class Processor {
   std::atomic<size_t> flags_{0};
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

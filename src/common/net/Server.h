@@ -14,7 +14,7 @@
 #include "common/utils/ConfigBase.h"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class Server {
  public:
@@ -94,4 +94,4 @@ class Server {
   folly::atomic_shared_ptr<const CoreRequestOptions> options_{std::make_shared<CoreRequestOptions>()};
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

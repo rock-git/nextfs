@@ -19,7 +19,7 @@
 #include "common/utils/ConcurrencyLimiter.h"
 #include "common/utils/Duration.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 // how RDMA transports learn about completions.
 //   EVENT:  comp_channel + epoll (interrupt per wakeup).
@@ -150,4 +150,4 @@ class IOWorker {
   std::atomic<size_t> flags_{0};
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

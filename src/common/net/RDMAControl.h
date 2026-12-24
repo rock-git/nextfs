@@ -5,7 +5,7 @@
 #include "common/utils/ConfigBase.h"
 #include "common/utils/Semaphore.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 struct RDMATransmissionReq {
   SERDE_STRUCT_FIELD(uuid, size_t{});
@@ -53,4 +53,4 @@ class RDMAControlImpl : public serde::ServiceWrapper<RDMAControlImpl, RDMAContro
   std::unique_ptr<ConfigCallbackGuard> guard_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

@@ -41,7 +41,7 @@ DEFINE_bool(reg_odp, false, "odp");
 DEFINE_bool(reg_releaxed_ording, false, "releaxed ording");
 DEFINE_uint32(reg_split, 1, "reg split large memory");
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class TestIBDevice : public test::SetupIB {};
 
@@ -260,4 +260,4 @@ TEST_F(TestIBDevice, DISABLED_reregMR) {
   }
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

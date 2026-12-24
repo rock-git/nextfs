@@ -7,7 +7,7 @@
 #include "common/utils/BoundedQueue.h"
 #include "common/utils/ConfigBase.h"
 
-namespace hf3fs::net::sync {
+namespace nextfs::net::sync {
 
 class ConnectionPool {
  public:
@@ -34,4 +34,4 @@ class ConnectionPool {
   folly::ThreadLocal<robin_hood::unordered_map<Address, Connections *>> tlsCache_;
 };
 
-}  // namespace hf3fs::net::sync
+}  // namespace nextfs::net::sync

@@ -7,7 +7,7 @@
 #include "common/serde/ClientContext.h"
 #include "common/serde/Service.h"
 
-using namespace hf3fs;
+using namespace nextfs;
 
 struct EchoReq {
   SERDE_STRUCT_FIELD(val, std::string{});

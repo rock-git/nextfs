@@ -66,7 +66,7 @@
 #include "common/utils/UtcTime.h"
 #include "tests/GtestHelpers.h"
 
-namespace hf3fs::net::test {
+namespace nextfs::net::test {
 
 // DEFINE_uint32(gid_index, 0, "RoCE gid index.");
 DEFINE_bool(ib_wait_fd, true, "IBSocket wait on fd instead of busy polling.");
@@ -814,4 +814,4 @@ TEST_F(TestIBSocket, CloseBeforeConnect) {
   ASSERT_ERROR(folly::coro::blockingWait(socket->connect(ctx, 1_s)), RPCCode::kSocketClosed);
 }
 
-}  // namespace hf3fs::net::test
+}  // namespace nextfs::net::test

@@ -7,7 +7,7 @@
 
 #include "common/utils/Result.h"
 
-namespace hf3fs {
+namespace nextfs {
 
 class Duration : public std::chrono::nanoseconds {
  public:
@@ -64,14 +64,14 @@ class RelativeTime : public std::chrono::nanoseconds {
   }
 };
 
-}  // namespace hf3fs
+}  // namespace nextfs
 
 FMT_BEGIN_NAMESPACE
 
 template <>
-struct formatter<hf3fs::Duration> : formatter<std::string_view> {
+struct formatter<nextfs::Duration> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::Duration &duration, FormatContext &ctx) const {
+  auto format(const nextfs::Duration &duration, FormatContext &ctx) const {
     return formatter<std::string_view>::format(duration.toString(), ctx);
   }
 };

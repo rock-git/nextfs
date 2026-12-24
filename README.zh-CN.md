@@ -6,8 +6,8 @@
 `common/net`（TCP / RDMA / unix 传输、事件循环、服务端、客户端）和 `common/serde`
 （序列化及 `SERDE_SERVICE` RPC 框架），以及它们依赖的少量 `common/utils` 代码。
 
-导出自 3FS 提交 `UPSTREAM_COMMIT`。头文件路径（`common/...`）和 `hf3fs::` 命名空间保持不变，
-因此线上协议与 3FS 相同，3FS 的修复可以通过 `scripts/sync_upstream.sh` 重新应用。
+导出自 3FS 提交 `UPSTREAM_COMMIT`。头文件路径（`common/...`）保持不变，命名空间为 `nextfs::`（上游为 `hf3fs::`），
+线上协议与 3FS 相同，3FS 的修复可以通过 `scripts/sync_upstream.sh` 重新应用。
 
 ## 构建
 

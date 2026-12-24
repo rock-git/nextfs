@@ -28,7 +28,7 @@
 #include "common/utils/MagicEnum.hpp"
 #include "common/utils/Result.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 static bool checkNicType(std::string_view nic, Address::Type type, std::string_view tcp_nic_custom_prefix) {
   switch (type) {
@@ -231,4 +231,4 @@ CoTask<void> Listener::release(folly::coro::ServerSocket /* socket */) {
   co_return;
 }
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

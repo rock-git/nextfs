@@ -17,7 +17,7 @@
 #include "common/utils/Shards.h"
 #include "common/utils/Status.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 // Wake up the waiting caller.
 class Waiter {
@@ -178,4 +178,4 @@ class Waiter {
   std::jthread thread_;
 };
 
-}  // namespace hf3fs::net
+}  // namespace nextfs::net

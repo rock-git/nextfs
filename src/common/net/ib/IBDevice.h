@@ -39,7 +39,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/StrongType.h"
 
-namespace hf3fs::net {
+namespace nextfs::net {
 
 class TestIBNotInitialized;
 class TestIBDevice;
@@ -240,7 +240,7 @@ class IBManager {
   std::shared_ptr<IBDevice::BackgroundRunner> devBgRunner_;
   std::vector<std::shared_ptr<IBDevice::AsyncEventHandler>> devEventHandlers_;
 };
-}  // namespace hf3fs::net
+}  // namespace nextfs::net
 
 FMT_BEGIN_NAMESPACE
 
@@ -297,9 +297,9 @@ struct formatter<ibv_port_attr> : formatter<std::string_view> {
 };
 
 template <>
-struct formatter<hf3fs::net::IBPort> : formatter<std::string_view> {
+struct formatter<nextfs::net::IBPort> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::net::IBPort &port, FormatContext &ctx) const {
+  auto format(const nextfs::net::IBPort &port, FormatContext &ctx) const {
     return fmt::format_to(ctx.out(),
                           "{{{}:{}, ifaddrs [{}], zones [{}], {}, {}}}",
                           port.dev()->name(),
@@ -312,9 +312,9 @@ struct formatter<hf3fs::net::IBPort> : formatter<std::string_view> {
 };
 
 template <>
-struct formatter<hf3fs::net::IBDevice::Config::Network> : formatter<std::string_view> {
+struct formatter<nextfs::net::IBDevice::Config::Network> : formatter<std::string_view> {
   template <typename FormatContext>
-  auto format(const hf3fs::net::IBDevice::Config::Network &network, FormatContext &ctx) const {
+  auto format(const nextfs::net::IBDevice::Config::Network &network, FormatContext &ctx) const {
     return fmt::format_to(ctx.out(), "{}/{}", network.ip().str(), network.mask());
   }
 };
