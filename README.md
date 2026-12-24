@@ -65,6 +65,7 @@ Copied files are unchanged except the following. The gcc workarounds sit behind 
 | `common/serde/SerdeHelper.h` | removed `store/load/snapshotLoad` (KV transaction helpers) |
 | `common/net/Server.{h,cc}` | no `AppInfo`: `start()` takes no argument, no `appInfo()` |
 | `common/net/{Transport,Processor,ServiceGroup,IOWorker,TransportPool}.h`, `Transport.cc`, `Server.cc` | same-port HTTP status pages (`processor.enable_http`, default off), see `docs/http-sniff.md`; HEAD/POST (`processor.http_max_body_size`), see `docs/http-post-head.md` |
+| `common/net/Client.h`, `common/serde/ClientContext.{h,cc}` | server push: `Client::addSerdeService`; a `ClientContext` bound to a `Transport` keeps it alive and never retries, see `docs/architecture.md` §3.10 |
 | `common/net/http/Http.{h,cc}`, `test/unit/common/net/TestHttp.cc` | new |
 | `common/net/ServiceGroupInfo.{h,cc}` | new, `flat::ServiceGroupInfo` copied from `common/app/AppInfo.h` |
 | `common/monitor/{Recorder,Sample}.h` | **shim**: all metrics are no-ops |

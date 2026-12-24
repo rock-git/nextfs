@@ -703,6 +703,32 @@ sequenceDiagram
 
 同步路径**完全绕开** `Waiter / IOWorker / EventLoop / Processor`:一个请求独占一条连接、一问一答,超时按 `startTime + timeout` 在 send/recv 内部计算;不走 RDMA、也没有重试,适合 CLI/工具类场景。
 
+### 3.10 服务端推送(反向 RPC)
+
+服务端在客户端已建立的连接上反向发起 RPC,线上格式不变。客户端用 `Client::addSerdeService` 注册处理服务(必须在 `start()` 之前),服务端用 `ctx.transport()` 构造 `ClientContext` 发起调用:
+
+```cpp
+// 客户端
+client.addSerdeService(std::make_unique<NotifyImpl>());
+client.start();
+co_await Subscribe<>::subscribe(ctx, req);
+
+// 服务端:订阅 handler 里保存 std::weak_ptr<Transport>,推送时
+if (auto tr = weak.lock()) {
+  serde::ClientContext pushCtx(tr);
+  auto result = co_await Notify<>::notify(pushCtx, req);  // 成功 = 客户端 handler 已执行完
+}
+```
+
+使用约束:
+- **只保存 `weak_ptr`**:长期持有 `TransportPtr` 会让连接无法释放。
+- **不重试**:绑定到 Transport 的调用忽略 `sendRetryTimes`。accept 得到的连接 `serverAddr` 都是 `0.0.0.0:0`,按地址重试会发给别的客户端。
+- **失败时结果不确定**:`kTimeout` 时客户端可能已执行,handler 必须幂等。
+- **不保证顺序**:同一连接上的推送并发执行,用版本号判断新旧。
+- **订阅不会自动恢复**:没有断连回调,重连后要重新订阅并拉全量;TCP 没有 keepalive,服务端靠续约过期剔除失联客户端。
+- **发送队列无上限**:业务要限制每个客户端的在途推送数。
+- **`net::sync::Client` 不能订阅**:它会把推送帧当成响应解析。
+
 ## 4. 线程模型 (ThreadPoolGroup)
 
 | 线程池 | 用途 |
