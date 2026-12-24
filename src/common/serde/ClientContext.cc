@@ -50,7 +50,7 @@ const folly::atomic_shared_ptr<const net::CoreRequestOptions> kDefaultOptions{
 }  // namespace
 
 ClientContext::ClientContext(const net::TransportPtr &tr)
-    : connectionSource_(tr.get()),
+    : connectionSource_(tr),
       options_(kDefaultOptions) {}
 
 void ClientContext::reportMetrics(const monitor::TagSet &tags,

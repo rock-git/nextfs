@@ -73,8 +73,10 @@ class ClientContext {
     auto requestLength = writeItem->buf->length();
     if (LIKELY(std::holds_alternative<net::IOWorker *>(connectionSource_))) {
       std::get<net::IOWorker *>(connectionSource_)->sendAsync(destAddr_, net::WriteList(std::move(writeItem)));
-    } else if (std::holds_alternative<net::Transport *>(connectionSource_)) {
-      std::get<net::Transport *>(connectionSource_)->send(net::WriteList(std::move(writeItem)));
+    } else if (std::holds_alternative<net::TransportPtr>(connectionSource_)) {
+      // accepted connections share the address 0.0.0.0:0, a retry may reach another peer.
+      writeItem->maxRetryTimes = 0;
+      std::get<net::TransportPtr>(connectionSource_)->send(net::WriteList(std::move(writeItem)));
     } else {
       co_return MAKE_ERROR_F(StatusCode::kFoundBug,
                              "Sync client call async method: service id {}, method id {}",
@@ -196,7 +198,7 @@ class ClientContext {
  private:
   static void reportMetrics(const monitor::TagSet &tags, Timestamp *ts, uint64_t requestSize, uint64_t responseSize);
 
-  std::variant<net::IOWorker *, net::sync::ConnectionPool *, net::Transport *> connectionSource_;
+  std::variant<net::IOWorker *, net::sync::ConnectionPool *, net::TransportPtr> connectionSource_;
   net::Address destAddr_{};
   const folly::atomic_shared_ptr<const net::CoreRequestOptions> &options_;
 };

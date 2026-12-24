@@ -52,6 +52,12 @@ class Client {
     tpg_.stopAndJoin();
   }
 
+  // serve requests pushed by the server over connections of this client, only before start().
+  template <class Service>
+  Result<Void> addSerdeService(std::unique_ptr<Service> &&obj) {
+    return serdeServices_.addService(std::move(obj), true);
+  }
+
   serde::ClientContext serdeCtx(Address serverAddr) {
     return serde::ClientContext(ioWorker_, config_.force_use_tcp() ? serverAddr.tcp() : serverAddr, options_);
   }

@@ -61,6 +61,7 @@ target_link_libraries(my_app PRIVATE nextfs-rpc)
 | `common/serde/SerdeHelper.h` | 删除了 `store/load/snapshotLoad`（KV 事务辅助函数） |
 | `common/net/Server.{h,cc}` | 去掉 `AppInfo`：`start()` 不带参数，没有 `appInfo()` |
 | `common/net/{Transport,Processor,ServiceGroup,IOWorker,TransportPool}.h`、`Transport.cc`、`Server.cc` | 同端口 HTTP 状态页（`processor.enable_http`，默认关闭），见 `docs/http-sniff.md`；HEAD/POST（`processor.http_max_body_size`），见 `docs/http-post-head.md` |
+| `common/net/Client.h`、`common/serde/ClientContext.{h,cc}` | 服务端推送：`Client::addSerdeService`；绑定到 `Transport` 的 `ClientContext` 持有连接且不重试，见 `docs/architecture.md` §3.10 |
 | `common/net/http/Http.{h,cc}`、`test/unit/common/net/TestHttp.cc` | 新增 |
 | `common/net/ServiceGroupInfo.{h,cc}` | 新增，`flat::ServiceGroupInfo` 复制自 `common/app/AppInfo.h` |
 | `common/monitor/{Recorder,Sample}.h` | **shim**：所有指标均为空操作 |
