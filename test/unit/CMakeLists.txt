@@ -28,3 +28,8 @@ target_link_libraries(unit_test_raft PRIVATE nextfs-raft gtest_main)
 target_include_directories(unit_test_raft PRIVATE ${PROJECT_SOURCE_DIR})
 target_compile_options(unit_test_raft PRIVATE -Wall -Wextra -Werror -Wpedantic -Wshadow)
 add_test(NAME unit_test_raft COMMAND unit_test_raft)
+
+add_executable(unit_test_raft_rpc raft_rpc/TestRpcCluster.cc)
+target_link_libraries(unit_test_raft_rpc PRIVATE test_main nextfs-raft-rpc)
+target_include_directories(unit_test_raft_rpc PRIVATE ${PROJECT_SOURCE_DIR})
+add_test(NAME unit_test_raft_rpc COMMAND unit_test_raft_rpc)

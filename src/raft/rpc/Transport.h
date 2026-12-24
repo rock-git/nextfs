@@ -1,0 +1,136 @@
+#pragma once
+
+#include "common/net/Server.h"
+#include "common/net/sync/Client.h"
+#include "common/utils/Address.h"
+#include "common/utils/Result.h"
+#include "raft/Memory.h"
+#include "raft/Network.h"
+#include "raft/Node.h"
+#include "raft/rpc/Service.h"
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace nextfs::raft::rpc {
+
+using nextfs::Result;
+using nextfs::Void;
+
+// Queues envelopes. send() never delivers, matching MessageBus. The RPC
+// server pushes inbound envelopes from its own threads; the Raft thread
+// drains them later.
+class RpcMessageBus final : public MessageBus {
+ public:
+  void send(const Envelope& message) override;
+
+  void enqueue_inbound(Envelope message);
+  std::deque<Envelope> take_inbound();
+  std::deque<Envelope> take_outbound();
+  bool inbound_empty() const;
+  bool outbound_empty() const;
+
+ private:
+  mutable std::mutex mutex_;
+  std::deque<Envelope> inbound_;
+  std::deque<Envelope> outbound_;
+};
+
+struct RpcNetworkOptions {
+  net::Address::Type network_type{net::Address::TCP};
+  std::uint16_t listen_port{0};
+  std::set<std::string> filter_list{};
+};
+
+// One Raft node's TCP/unix/RDMA endpoint: a serde server that accepts
+// envelopes and a sync client that sends them to peers.
+class RpcNetwork {
+ public:
+  explicit RpcNetwork(RpcNetworkOptions options = {});
+  ~RpcNetwork();
+
+  RpcNetwork(const RpcNetwork&) = delete;
+  RpcNetwork& operator=(const RpcNetwork&) = delete;
+  RpcNetwork(RpcNetwork&&) = delete;
+  RpcNetwork& operator=(RpcNetwork&&) = delete;
+
+  Result<Void> start();
+  void stop();
+
+  net::Address address() const;
+  void set_peer(NodeId id, net::Address address);
+  void set_peers(const std::map<NodeId, net::Address>& peers);
+
+  RpcMessageBus& bus() { return bus_; }
+  const RpcMessageBus& bus() const { return bus_; }
+
+  // Drop a send that cannot reach its peer. Raft retries on the next heartbeat.
+  void flush();
+  std::deque<Envelope> poll();
+
+ private:
+  class Service;
+
+  RpcNetworkOptions options_;
+  net::Server::Config server_config_;
+  net::sync::Client::Config client_config_;
+  net::Server server_;
+  net::sync::Client client_;
+  RpcMessageBus bus_;
+  std::map<NodeId, net::Address> peers_;
+  bool started_{false};
+};
+
+// Owns storage, the state machine, the Raft node, and the RPC endpoint.
+// Not thread-safe: drive deliver/tick/flush from one thread.
+class RpcReplica {
+ public:
+  RpcReplica(NodeId id,
+             Config config,
+             std::shared_ptr<RaftLogStorage> storage,
+             std::shared_ptr<RaftStateMachine> state_machine,
+             RpcNetworkOptions network = {},
+             GroupId group = 0);
+
+  RpcReplica(const RpcReplica&) = delete;
+  RpcReplica& operator=(const RpcReplica&) = delete;
+  RpcReplica(RpcReplica&&) = delete;
+  RpcReplica& operator=(RpcReplica&&) = delete;
+
+  Result<Void> start();
+  void stop();
+
+  void set_peer(NodeId id, net::Address address);
+  void set_peers(const std::map<NodeId, net::Address>& peers);
+  net::Address address() const;
+
+  raft::Result<void> initialize(Membership membership);
+
+  // Apply queued inbound envelopes. Returns how many were delivered.
+  std::size_t deliver();
+  void tick();
+  void flush();
+
+  RaftNode& node() { return *node_; }
+  const RaftNode& node() const { return *node_; }
+  RaftStateMachine& state_machine() { return *state_machine_; }
+  MemoryStateMachine* memory_state_machine();
+
+ private:
+  std::shared_ptr<RaftLogStorage> storage_;
+  std::shared_ptr<RaftStateMachine> state_machine_;
+  RpcNetwork network_;
+  std::unique_ptr<RaftNode> node_;
+};
+
+// One cluster step: deliver inbound RPCs, tick, flush outbound, then drain
+// the responses those flushes produced.
+void drive(const std::vector<RpcReplica*>& replicas, int rounds = 8);
+
+}  // namespace nextfs::raft::rpc

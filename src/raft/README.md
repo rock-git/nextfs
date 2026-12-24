@@ -156,6 +156,7 @@ When a follower's `next_index` is below the leader's first available index, the 
 | `Storage.h` | `RaftLogStorage` |
 | `StateMachine.h` | `RaftStateMachine` |
 | `Network.h` | `MessageBus` |
+| `rpc/` | `nextfs-raft-rpc`: serde encoding of envelopes and a `MessageBus` over nextfs-rpc |
 | `Memory.h` | In-memory storage, per-group logs, and state machine |
 | `File.h` | Durable directory storage (`FileLogStorage`) |
 | `test/unit/raft/Cluster.h` | In-process cluster with a fake clock |
@@ -172,6 +173,16 @@ cmake --build build --target unit_test_raft
 ```
 
 Link with `target_link_libraries(my_app PRIVATE nextfs-raft)` and include `"raft/Raft.h"`.
+
+A multi-node cluster over nextfs-rpc:
+
+```bash
+cmake --build build --target unit_test_raft_rpc raft_cluster
+./build/test/unit/unit_test_raft_rpc
+./build/examples/raft_cluster
+```
+
+`RpcReplica` owns a `RaftNode` and an `RpcNetwork`. `RpcNetwork` implements `MessageBus`: `send` queues, the serde service queues inbound envelopes, and the Raft thread calls `deliver` / `tick` / `flush`. `drive` runs that loop for a set of replicas. nextfs-raft itself still depends only on the standard library and POSIX.
 
 ## Using a node
 
