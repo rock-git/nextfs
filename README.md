@@ -14,6 +14,8 @@ Network and RPC library extracted from [3FS](https://github.com/deepseek-ai/3FS)
 Exported from 3FS commit `UPSTREAM_COMMIT`. Include paths (`common/...`) are unchanged, the namespace is `nextfs::`
 (upstream: `hf3fs::`), and the wire protocol is the same as 3FS and 3FS fixes can be re-applied with `scripts/sync_upstream.sh`.
 
+Raft consensus (`nextfs-raft`, not yet wired to the RPC layer): see [src/raft/README.md](src/raft/README.md).
+
 ## Build
 
 Requirements: **gcc 13+ or clang** (tested: gcc 13 full build + tests, gcc 14 one TU, clang 21; gcc 15 hits an internal compiler error in `CallContext.h`), CMake >= 3.24,

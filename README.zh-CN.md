@@ -9,6 +9,8 @@
 导出自 3FS 提交 `UPSTREAM_COMMIT`。头文件路径（`common/...`）保持不变，命名空间为 `nextfs::`（上游为 `hf3fs::`），
 线上协议与 3FS 相同，3FS 的修复可以通过 `scripts/sync_upstream.sh` 重新应用。
 
+Raft 一致性库（`nextfs-raft`，尚未接入 RPC 层）：见 [src/raft/README.md](src/raft/README.md)。
+
 ## 构建
 
 依赖：**gcc 13+ 或 clang**（已测试：gcc 13 完整构建 + 测试，gcc 14 单个编译单元，clang 21；gcc 15 在 `CallContext.h` 处触发编译器内部错误），CMake >= 3.24，
