@@ -10,8 +10,8 @@
 #include "common/net/Network.h"
 #include "common/net/Server.h"
 #include "common/serde/Service.h"
-#include "tests/common/net/Echo.h"
-#include "tests/common/net/ib/SetupIB.h"
+#include "test/unit/common/net/Echo.h"
+#include "test/unit/common/net/ib/SetupIB.h"
 
 namespace nextfs::net::test {
 namespace {

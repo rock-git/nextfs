@@ -58,18 +58,18 @@ target_link_libraries(my_app PRIVATE base-rpc)
 | `common/serde/SerdeHelper.h` | 删除了 `store/load/snapshotLoad`（KV 事务辅助函数） |
 | `common/net/Server.{h,cc}` | 去掉 `AppInfo`：`start()` 不带参数，没有 `appInfo()` |
 | `common/net/{Transport,Processor,ServiceGroup,IOWorker,TransportPool}.h`、`Transport.cc`、`Server.cc` | 同端口 HTTP 状态页（`processor.enable_http`，默认关闭），见 `docs/http-sniff.md`；HEAD/POST（`processor.http_max_body_size`），见 `docs/http-post-head.md` |
-| `common/net/http/Http.{h,cc}`、`tests/common/net/TestHttp.cc` | 新增 |
+| `common/net/http/Http.{h,cc}`、`test/unit/common/net/TestHttp.cc` | 新增 |
 | `common/net/ServiceGroupInfo.{h,cc}` | 新增，`flat::ServiceGroupInfo` 复制自 `common/app/AppInfo.h` |
 | `common/monitor/{Recorder,Sample}.h` | **shim**：所有指标均为空操作 |
 | `memory/common/GlobalMemoryAllocator.h` | **shim**：malloc/free/posix_memalign |
 | `compat/gtest/gtest_prod.h` | 无需安装 gtest 即可使用 `FRIEND_TEST` |
-| `tests/common/serde/TestSerde.cc` | 仅 gcc：在宏内 lambda 中给 `a > 0` 加括号（gcc 解析 bug） |
-| `tests/main/TestMain.cc` | 简化（无 3FS 日志处理器 / 监控） |
+| `test/unit/common/serde/TestSerde.cc` | 仅 gcc：在宏内 lambda 中给 `a > 0` 加括号（gcc 解析 bug） |
+| `test/unit/main/TestMain.cc` | 简化（无 3FS 日志处理器 / 监控） |
 | folly 升级（去掉 `folly.patch`），多个文件 | `folly/experimental/*` 头文件改到新位置，`.scheduleOn(ex)` -> `co_withExecutor(ex, task)`，`folly::init` -> `folly::unsafe_unscoped_init`，`CPUTask::poison` -> `!task.func_`，`BlockingQueue::add(T&&)`，`SimpleSemaphore::valueGuess()`，`try_take()` -> `try_take_for(0ms)`（`SimpleSemaphore` 对 0 走快速路径），`DynamicCoroutinesPool` 热更新 `threads_num` 时不再提高最小线程数 |
 | `common/utils/LogFormatter.cc` | 新增：hf3fs 日志格式（原在 `folly.patch` 中），通过 `folly::initializeLoggerDB` 设为 `stream` 日志 handler 的默认格式 |
 | `compat/folly/StampedPtr.h` | 从旧版 folly 拷贝（上游已删除） |
-| `tests/common/serde/TestSerdeTo.cc` | 删除 `TestOrderedMap`（folly `OrderedMap` 来自 `folly.patch`）；JSON 的 key 不再按字段声明顺序输出 |
-| `tests/common/net/ib/SetupIB.h`、`TestEcho.cc`、`TestProcessor.cc`、`TestRDMAControl.cc`、`TestService.cc` | 没有 RDMA 设备时跳过 RDMA 测试 |
+| `test/unit/common/serde/TestSerdeTo.cc` | 删除 `TestOrderedMap`（folly `OrderedMap` 来自 `folly.patch`）；JSON 的 key 不再按字段声明顺序输出 |
+| `test/unit/common/net/ib/SetupIB.h`、`TestEcho.cc`、`TestProcessor.cc`、`TestRDMAControl.cc`、`TestService.cc` | 没有 RDMA 设备时跳过 RDMA 测试 |
 
 未移植：monitor、`common/app`、`common/kv`、`fbs`、`GitVersion` / 版本信息（`VersionInfo.h` 仅被
 include，从未被调用）。
@@ -84,4 +84,4 @@ include，从未被调用）。
 
 ## RDMA 测试
 
-`tests/common/net/ib` 需要真实的 RDMA 网卡：配置时加上 `-DBASE_RPC_RUN_IB_TESTS=ON` 以将其注册到 ctest。
+`test/unit/common/net/ib` 需要真实的 RDMA 网卡：配置时加上 `-DBASE_RPC_RUN_IB_TESTS=ON` 以将其注册到 ctest。

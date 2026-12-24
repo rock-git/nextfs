@@ -110,7 +110,7 @@ endif()
 
 if(BASE_RPC_BUILD_TESTS)
   enable_testing()
-  add_subdirectory(tests)
+  add_subdirectory(test/unit)
 endif()
 if(BASE_RPC_BUILD_EXAMPLES)
   add_subdirectory(examples)

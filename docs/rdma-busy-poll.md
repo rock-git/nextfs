@@ -145,7 +145,7 @@ bench：`--rdma_poll_mode=BUSY|HYBRID --busy_poll_idle_us=100 --rdma_pollers=1 -
   - 模式 event / busy / hybrid
   - 同时记录 qps、p99 和 CPU 占用
 - `TestEventLoop.BusyPoll/HybridPoll`：用模拟 CQ（只有在 armed 状态下来活才写 pipe）验证 arm 竞态下不丢事件，BUSY 模式从不需要中断。
-- `TestRDMABusyPoll.*` / `TestRDMAHybridPoll.*`（`test_base_rpc_ib`）：在 busy/hybrid 模式下跑 Concurrent、FaultInjectConcurrent、ServerDropConnections，覆盖 flush 错误和 Drainer 关闭路径。
+- `TestRDMABusyPoll.*` / `TestRDMAHybridPoll.*`（`unit_test_rpc_ib`）：在 busy/hybrid 模式下跑 Concurrent、FaultInjectConcurrent、ServerDropConnections，覆盖 flush 错误和 Drainer 关闭路径。
 
 ## 8. 实测结果（2 × Xeon Gold 6330，mlx5 RoCE，10.220.68.25 → 68.26，payload 64B）
 

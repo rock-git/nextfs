@@ -19,8 +19,8 @@
 #include "common/utils/Reflection.h"
 #include "common/utils/Thief.h"
 #include "common/utils/TypeTraits.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/ib/SetupIB.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/ib/SetupIB.h"
 
 namespace nextfs::serde::test {
 namespace {

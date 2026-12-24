@@ -105,7 +105,7 @@
 | `net/Transport.{h,cc}` | `sent100_`、提前检查 404/405/413、`100 Continue`、倍增扩容、HEAD 去 body |
 | `net/Server.cc` | 默认页面 handler 改签名 |
 | `examples/http_server.cc` | handler 改签名，新增 `/echo` |
-| `tests/common/net/TestHttp.cc` | 见 §7 |
+| `test/unit/common/net/TestHttp.cc` | 见 §7 |
 | `docs/http-sniff.md`、`README.md`、`docs/architecture.md` | 更新非目标和方法说明，链接本文 |
 
 ## 6. 风险与限制
@@ -119,7 +119,7 @@
 
 ## 7. 测试计划
 
-`tests/common/net/TestHttp.cc`：
+`test/unit/common/net/TestHttp.cc`：
 
 解析（`TestHttpParser`）：
 1. `Content-Length` 合法、头名大小写混用、值带前后空白；非法值（空、`-1`、`+1`、`abc`、溢出、重复不一致）→ `400`；重复且一致 → 通过。

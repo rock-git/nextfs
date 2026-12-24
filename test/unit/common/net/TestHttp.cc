@@ -11,8 +11,8 @@
 #include "common/net/http/Http.h"
 #include "common/utils/Address.h"
 #include "common/utils/Coroutine.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/Echo.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/Echo.h"
 
 namespace nextfs::net::test {
 namespace {

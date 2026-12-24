@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if any #include "..." under src/ or tests/ points outside this repo (e.g. back into 3FS)."""
+"""Fail if any #include "..." under src/ or test/ points outside this repo (e.g. back into 3FS)."""
 import os, re, sys
 
 root = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -8,7 +8,7 @@ tp = os.path.join(root, "third_party")  # quoted includes of third-party headers
 THIRD_PARTY = tuple(os.path.join(tp, d) for d in ("folly", "toml11", "scnlib/include", "fmt/include", "zstd/lib",
                                                   "googletest/googletest/include", "googletest/googlemock/include"))
 bad = []
-for top in ("src", "tests", "examples"):
+for top in ("src", "test", "examples"):
     for r, _, fs in os.walk(os.path.join(root, top)):
         for n in fs:
             if not n.endswith((".h", ".hpp", ".cc")):

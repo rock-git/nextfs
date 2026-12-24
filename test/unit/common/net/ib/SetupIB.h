@@ -5,7 +5,7 @@
 
 #include "common/net/ib/IBDevice.h"
 #include "common/utils/ConfigBase.h"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 namespace nextfs::net::test {
 

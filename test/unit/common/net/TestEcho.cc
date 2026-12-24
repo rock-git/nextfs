@@ -22,9 +22,9 @@
 #include "common/serde/ClientContext.h"
 #include "common/utils/Address.h"
 #include "common/utils/Coroutine.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/Echo.h"
-#include "tests/common/net/ib/SetupIB.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/Echo.h"
+#include "test/unit/common/net/ib/SetupIB.h"
 
 DEFINE_uint32(test_echo_loops, 1000, "run echo RPC times per coroutine in TestEcho.MultiThreads");
 DEFINE_uint32(test_echo_threads, 8, "threads number in TestEcho.MultiThreads");

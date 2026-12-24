@@ -3,8 +3,8 @@
 #include "common/net/RequestOptions.h"
 #include "common/net/Server.h"
 #include "common/serde/ClientContext.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/ib/SetupIB.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/ib/SetupIB.h"
 
 namespace nextfs::net::test {
 namespace {

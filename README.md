@@ -63,18 +63,18 @@ Copied files are unchanged except the following. The gcc workarounds sit behind 
 | `common/serde/SerdeHelper.h` | removed `store/load/snapshotLoad` (KV transaction helpers) |
 | `common/net/Server.{h,cc}` | no `AppInfo`: `start()` takes no argument, no `appInfo()` |
 | `common/net/{Transport,Processor,ServiceGroup,IOWorker,TransportPool}.h`, `Transport.cc`, `Server.cc` | same-port HTTP status pages (`processor.enable_http`, default off), see `docs/http-sniff.md`; HEAD/POST (`processor.http_max_body_size`), see `docs/http-post-head.md` |
-| `common/net/http/Http.{h,cc}`, `tests/common/net/TestHttp.cc` | new |
+| `common/net/http/Http.{h,cc}`, `test/unit/common/net/TestHttp.cc` | new |
 | `common/net/ServiceGroupInfo.{h,cc}` | new, `flat::ServiceGroupInfo` copied from `common/app/AppInfo.h` |
 | `common/monitor/{Recorder,Sample}.h` | **shim**: all metrics are no-ops |
 | `memory/common/GlobalMemoryAllocator.h` | **shim**: malloc/free/posix_memalign |
 | `compat/gtest/gtest_prod.h` | `FRIEND_TEST` without needing gtest installed |
-| `tests/common/serde/TestSerde.cc` | gcc only: parentheses around `a > 0` in a lambda inside a macro (gcc parse bug) |
-| `tests/main/TestMain.cc` | simplified (no 3FS log handlers / monitor) |
+| `test/unit/common/serde/TestSerde.cc` | gcc only: parentheses around `a > 0` in a lambda inside a macro (gcc parse bug) |
+| `test/unit/main/TestMain.cc` | simplified (no 3FS log handlers / monitor) |
 | folly upgrade (no `folly.patch`), many files | `folly/experimental/*` includes moved to their new homes, `.scheduleOn(ex)` -> `co_withExecutor(ex, task)`, `folly::init` -> `folly::unsafe_unscoped_init`, `CPUTask::poison` -> `!task.func_`, `BlockingQueue::add(T&&)`, `SimpleSemaphore::valueGuess()`, `try_take()` -> `try_take_for(0ms)` (`SimpleSemaphore` fast path for 0), `DynamicCoroutinesPool` no longer raises min threads on `threads_num` hot update |
 | `common/utils/LogFormatter.cc` | new: the hf3fs log format (was in `folly.patch`) as default of `stream` log handlers, via `folly::initializeLoggerDB` |
 | `compat/folly/StampedPtr.h` | copied from old folly (removed upstream) |
-| `tests/common/serde/TestSerdeTo.cc` | removed `TestOrderedMap` (folly `OrderedMap` came from `folly.patch`); JSON keys are no longer in field order |
-| `tests/common/net/ib/SetupIB.h`, `TestEcho.cc`, `TestProcessor.cc`, `TestRDMAControl.cc`, `TestService.cc` | RDMA tests skip when there is no RDMA device |
+| `test/unit/common/serde/TestSerdeTo.cc` | removed `TestOrderedMap` (folly `OrderedMap` came from `folly.patch`); JSON keys are no longer in field order |
+| `test/unit/common/net/ib/SetupIB.h`, `TestEcho.cc`, `TestProcessor.cc`, `TestRDMAControl.cc`, `TestService.cc` | RDMA tests skip when there is no RDMA device |
 
 Not carried over: monitor, `common/app`, `common/kv`, `fbs`, `GitVersion` / version-info (`VersionInfo.h` is
 only included, never called).
@@ -89,4 +89,4 @@ only included, never called).
 
 ## RDMA tests
 
-`tests/common/net/ib` needs a real RDMA NIC: configure with `-DBASE_RPC_RUN_IB_TESTS=ON` to register it in ctest.
+`test/unit/common/net/ib` needs a real RDMA NIC: configure with `-DBASE_RPC_RUN_IB_TESTS=ON` to register it in ctest.

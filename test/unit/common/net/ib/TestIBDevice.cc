@@ -31,7 +31,7 @@
 #include "common/utils/Duration.h"
 #include "common/utils/MagicEnum.hpp"
 #include "common/utils/UtcTime.h"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 DEFINE_uint64(ibdev_reg_mem_size, 1ull << 30, "Total memory size to register.");
 DEFINE_uint32(ibdev_reg_mem_ms, 100, "Time to run reg memory test for each case.");

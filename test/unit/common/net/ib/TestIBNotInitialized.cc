@@ -22,8 +22,8 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Result.h"
 #include "gtest/gtest.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/Echo.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/Echo.h"
 
 namespace nextfs::net {
 using namespace test;

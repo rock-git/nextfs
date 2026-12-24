@@ -1,6 +1,6 @@
 # 同端口 HTTP（仅 TCP）设计方案
 
-> 状态：已实现（`Transport::doHttp`，测试 `tests/common/net/TestHttp.cc`）。目标：在现有 RPC 的 TCP 监听端口上直接提供只读 HTTP 页面，用浏览器 / curl 查看服务内部状态；不开新端口，不碰 RDMA 数据路径。
+> 状态：已实现（`Transport::doHttp`，测试 `test/unit/common/net/TestHttp.cc`）。目标：在现有 RPC 的 TCP 监听端口上直接提供只读 HTTP 页面，用浏览器 / curl 查看服务内部状态；不开新端口，不碰 RDMA 数据路径。
 
 ## 1. 目标与非目标
 
@@ -135,7 +135,7 @@ enable_http = true      # 默认 false
 | `net/ServiceGroup.h` | `addHttpRoute` 转发 | 3 |
 | `net/TransportPool.h` | 连接信息只读遍历 `forEach` | 11 |
 | `net/Server.cc` | 默认页面注册 | 20 |
-| `tests/common/net/TestHttp.cc` + `CMakeLists` | 见 §7 | 60 |
+| `test/unit/common/net/TestHttp.cc` + `CMakeLists` | 见 §7 | 60 |
 | `README.md`、`docs/architecture.md` | 差异表、说明 | 10 |
 
 合计约 215 行，其中只有判别和 `doHttp` 位于读路径。
@@ -154,7 +154,7 @@ enable_http = true      # 默认 false
 
 ## 7. 测试计划
 
-`tests/common/net/TestHttp.cc`，不依赖 RDMA 设备：
+`test/unit/common/net/TestHttp.cc`，不依赖 RDMA 设备：
 1. 起一个 TCP `Server`，开 `enable_http`，注册路由 `/ping`。
 2. 用原始 socket 发 `GET /ping HTTP/1.1\r\n\r\n`，断言返回 `200` 和预期 body。
 3. 同一端口再做一次 echo RPC，断言成功（证明共存）。

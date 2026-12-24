@@ -1,6 +1,6 @@
 #include "common/serde/MessagePacket.h"
 #include "common/serde/Serde.h"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 namespace nextfs::serde::test {
 namespace {

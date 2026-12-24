@@ -3,7 +3,7 @@
 
 #include "common/serde/TypeName.h"
 #include "common/utils/Nameof.hpp"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 namespace nextfs::test {
 namespace {

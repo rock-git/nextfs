@@ -3,7 +3,7 @@
 #include "common/serde/Serde.h"
 #include "common/serde/Visit.h"
 #include "common/utils/Nameof.hpp"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 template <>
 class nextfs::serde::VisitOut<void> {

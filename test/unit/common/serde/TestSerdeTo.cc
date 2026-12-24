@@ -5,7 +5,7 @@
 #include "common/utils/Result.h"
 #include "common/utils/Size.h"
 #include "common/utils/StrongType.h"
-#include "tests/GtestHelpers.h"
+#include "test/unit/GtestHelpers.h"
 
 namespace nextfs::test {
 namespace {

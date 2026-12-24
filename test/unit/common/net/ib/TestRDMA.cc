@@ -40,8 +40,8 @@
 #include "common/utils/Coroutine.h"
 #include "common/utils/Result.h"
 #include "common/utils/UtcTime.h"
-#include "tests/GtestHelpers.h"
-#include "tests/common/net/ib/SetupIB.h"
+#include "test/unit/GtestHelpers.h"
+#include "test/unit/common/net/ib/SetupIB.h"
 
 DEFINE_bool(test_rdma_disable_log, false, "disable in TestRDMA");
 DEFINE_double(test_rdma_fault_injection_rate, 0.001, "fault injection rate in TestRDMA");
