@@ -1,5 +1,5 @@
 #pragma once
-// base-rpc shim: plain libc allocation. Replaces 3FS's GlobalMemoryAllocator (jemalloc/mimalloc dlopen + metrics).
+// nextfs-rpc shim: plain libc allocation. Replaces 3FS's GlobalMemoryAllocator (jemalloc/mimalloc dlopen + metrics).
 // shortcut: no custom allocator, swap in your own if you need one.
 #include <cerrno>
 #include <cstddef>

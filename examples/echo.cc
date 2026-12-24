@@ -1,4 +1,4 @@
-// Minimal base-rpc usage: a TCP echo server and a synchronous client in one process.
+// Minimal nextfs-rpc usage: a TCP echo server and a synchronous client in one process.
 #include <folly/init/Init.h>
 #include <iostream>
 
@@ -49,7 +49,7 @@ int main(int argc, char *argv[]) {
   auto ctx = client.serdeCtx(server.groups().front()->addressList().front());
 
   EchoReq req;
-  req.val = "hello base-rpc";
+  req.val = "hello nextfs-rpc";
   auto result = Echo<>{}.echoSync(ctx, req);
   if (result.hasError()) {
     std::cerr << "call failed: " << result.error().describe() << std::endl;

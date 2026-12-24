@@ -1,5 +1,5 @@
 #pragma once
-// base-rpc shim: every recorder is a no-op. Same names/signatures as 3FS's common/monitor/Recorder.h so the
+// nextfs-rpc shim: every recorder is a no-op. Same names/signatures as 3FS's common/monitor/Recorder.h so the
 // copied net/serde/utils sources compile unchanged.
 // shortcut: metrics are dropped; put a real implementation behind these classes if you need metrics.
 #include <chrono>

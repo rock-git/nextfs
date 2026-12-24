@@ -1,4 +1,4 @@
-# base-rpc 架构图
+# nextfs-rpc 架构图
 
 源码均在 `src/common/{net,serde}`,命名空间 `nextfs::net` / `nextfs::serde`。
 

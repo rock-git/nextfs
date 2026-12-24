@@ -1,5 +1,5 @@
 #pragma once
-// base-rpc shim: metrics are not part of base-rpc, TagSet only keeps the call sites compiling.
+// nextfs-rpc shim: metrics are not part of nextfs-rpc, TagSet only keeps the call sites compiling.
 #include <initializer_list>
 #include <map>
 #include <string>

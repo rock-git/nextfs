@@ -14,7 +14,7 @@ class SetupIB : public ::testing::Test {
   static void SetUpTestSuite() {
     static IBConfig config;
     auto ib = IBManager::start(config);
-    // base-rpc: not every machine has RDMA; tests that need it call `requireIB()`.
+    // nextfs-rpc: not every machine has RDMA; tests that need it call `requireIB()`.
     if (ib.hasError()) {
       XLOGF(WARN, "IBManager start failed, RDMA tests will be skipped: {}", ib.error());
     }

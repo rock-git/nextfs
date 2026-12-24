@@ -1,4 +1,4 @@
-# base-rpc
+# nextfs-rpc
 
 [English](README.md) | 中文
 
@@ -33,16 +33,16 @@ ctest --test-dir build
 ## 在其他项目中使用
 
 ```cmake
-add_subdirectory(third_party/base-rpc)       # 或使用 FetchContent
-target_link_libraries(my_app PRIVATE base-rpc)
+add_subdirectory(third_party/nextfs-rpc)       # 或使用 FetchContent
+target_link_libraries(my_app PRIVATE nextfs-rpc)
 ```
 
-- 父项目可以自行提供 `folly`、`fmt`、`scn::scn`、`toml11`、`libzstd_static` 目标；此时 base-rpc
+- 父项目可以自行提供 `folly`、`fmt`、`scn::scn`、`toml11`、`libzstd_static` 目标；此时 nextfs-rpc
   会跳过对应的子模块副本。所提供的 folly 版本须与子模块相近（没有 `folly/experimental`，有
   `co_withExecutor`）；3FS 打过补丁的 2023 版 folly 不能用。
-- 在 x86_64 上所有代码都要用 `-msse4.2 -mavx2` 编译（folly F14 容器依赖于此；base-rpc 仅在作为
+- 在 x86_64 上所有代码都要用 `-msse4.2 -mavx2` 编译（folly F14 容器依赖于此；nextfs-rpc 仅在作为
   顶层项目时才会设置该选项）。
-- 服务端 + 客户端示例见 `examples/echo.cc`。服务 id 与错误码：base-rpc 保留了 3FS 的
+- 服务端 + 客户端示例见 `examples/echo.cc`。服务 id 与错误码：nextfs-rpc 保留了 3FS 的
   `StatusCodeDetails.h`，新增错误码时请避免与已有错误码冲突。
 - TCP 和 unix socket 无需 RDMA 硬件即可使用；`Address::RDMA` 需要 RDMA 网卡。
 
@@ -84,4 +84,4 @@ include，从未被调用）。
 
 ## RDMA 测试
 
-`test/unit/common/net/ib` 需要真实的 RDMA 网卡：配置时加上 `-DBASE_RPC_RUN_IB_TESTS=ON` 以将其注册到 ctest。
+`test/unit/common/net/ib` 需要真实的 RDMA 网卡：配置时加上 `-DNEXTFS_RPC_RUN_IB_TESTS=ON` 以将其注册到 ctest。

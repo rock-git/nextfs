@@ -3,7 +3,7 @@ a distribution file system
 
 ---
 
-# base-rpc
+# nextfs-rpc
 
 English | [中文](README.zh-CN.md)
 
@@ -38,16 +38,16 @@ Notes:
 ## Use from another project
 
 ```cmake
-add_subdirectory(third_party/base-rpc)       # or FetchContent
-target_link_libraries(my_app PRIVATE base-rpc)
+add_subdirectory(third_party/nextfs-rpc)       # or FetchContent
+target_link_libraries(my_app PRIVATE nextfs-rpc)
 ```
 
-- A parent project may provide its own `folly`, `fmt`, `scn::scn`, `toml11`, `libzstd_static` targets; base-rpc then
+- A parent project may provide its own `folly`, `fmt`, `scn::scn`, `toml11`, `libzstd_static` targets; nextfs-rpc then
   skips its submodule copy. The folly must be about as new as the submodule (no `folly/experimental`, has
   `co_withExecutor`); 3FS's patched 2023 folly does not work.
-- Build everything with `-msse4.2 -mavx2` on x86_64 (folly F14 containers depend on it; base-rpc sets it only when it
+- Build everything with `-msse4.2 -mavx2` on x86_64 (folly F14 containers depend on it; nextfs-rpc sets it only when it
   is the top-level project).
-- See `examples/echo.cc` for a server + client. Service ids and error codes: base-rpc keeps 3FS's
+- See `examples/echo.cc` for a server + client. Service ids and error codes: nextfs-rpc keeps 3FS's
   `StatusCodeDetails.h`, so pick new codes that do not collide with the existing ones.
 - TCP and unix sockets work without RDMA hardware; `Address::RDMA` needs an RDMA NIC.
 
@@ -89,4 +89,4 @@ only included, never called).
 
 ## RDMA tests
 
-`test/unit/common/net/ib` needs a real RDMA NIC: configure with `-DBASE_RPC_RUN_IB_TESTS=ON` to register it in ctest.
+`test/unit/common/net/ib` needs a real RDMA NIC: configure with `-DNEXTFS_RPC_RUN_IB_TESTS=ON` to register it in ctest.
