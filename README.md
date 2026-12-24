@@ -1,2 +1,2 @@
-# bingofs
+# nextfs
 a distribution file system
