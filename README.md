@@ -16,10 +16,10 @@ so the wire protocol is the same as 3FS and 3FS fixes can be re-applied with `sc
 
 ## Build
 
-Requirements: **gcc 13+ or clang** (tested: gcc 13 full build + tests, gcc 14 one TU, clang 21; gcc 15 hits an internal compiler error in `CallContext.h`), CMake >= 3.12,
-Boost (filesystem, system, program_options, plus whatever folly needs), glog, gflags, double-conversion, libevent,
+Requirements: **gcc 13+ or clang** (tested: gcc 13 full build + tests, gcc 14 one TU, clang 21; gcc 15 hits an internal compiler error in `CallContext.h`), CMake >= 3.24,
+Boost (filesystem, system, program_options, plus whatever folly needs), glog, double-conversion, libevent,
 OpenSSL, and rdma-core headers/library (`libibverbs`, needed even for TCP-only use in this version).
-folly, fmt, scnlib, toml11, zstd and googletest are git submodules (`git submodule update --init`). folly is stock
+folly, fmt, gflags, scnlib, toml11, zstd and googletest are git submodules (`git submodule update --init`). folly is stock
 upstream (v2026.12.07.00), no patches.
 
 ```sh

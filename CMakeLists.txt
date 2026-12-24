@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.24)
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 project(base-rpc VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -19,6 +19,8 @@ if(BASE_RPC_TOP_LEVEL)
   set(CMAKE_CXX_EXTENSIONS OFF)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+  # ~/.cmake/packages points into other projects' trees; their include dirs shadow system headers (Boost).
+  set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fcoroutines")
   elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)
@@ -59,6 +61,18 @@ if(BASE_RPC_BUILD_TESTS AND NOT TARGET gtest)
   restore_compile_flags()
 endif()
 if(NOT TARGET folly)
+  if(NOT TARGET gflags)
+    # OVERRIDE_FIND_PACKAGE makes folly's and glog's find_package(gflags) resolve to the submodule.
+    include(FetchContent)
+    set(GFLAGS_BUILD_gflags_LIB ON)  # off by default as a subproject (only nothreads is built)
+    set(GFLAGS_BUILD_gflags_nothreads_LIB OFF)
+    FetchContent_Declare(gflags SOURCE_DIR ${PROJECT_SOURCE_DIR}/third_party/gflags OVERRIDE_FIND_PACKAGE)
+    FetchContent_MakeAvailable(gflags)
+    # The redirected package config sets none of the variables folly's FindGflags reads.
+    file(WRITE ${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/gflags-extra.cmake
+         "set(gflags_LIBRARIES gflags)\nset(gflags_INCLUDE_DIR \"${gflags_BINARY_DIR}/include\")\n")
+    restore_compile_flags()
+  endif()
   set(FOLLY_NO_EXCEPTION_TRACER ON)
   if(CMAKE_VERSION VERSION_LESS 3.25)
     add_subdirectory(third_party/folly EXCLUDE_FROM_ALL)

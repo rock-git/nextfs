@@ -11,10 +11,10 @@
 
 ## 构建
 
-依赖：**gcc 13+ 或 clang**（已测试：gcc 13 完整构建 + 测试，gcc 14 单个编译单元，clang 21；gcc 15 在 `CallContext.h` 处触发编译器内部错误），CMake >= 3.12，
-Boost（filesystem、system、program_options，以及 folly 所需的其他组件），glog、gflags、double-conversion、libevent、
+依赖：**gcc 13+ 或 clang**（已测试：gcc 13 完整构建 + 测试，gcc 14 单个编译单元，clang 21；gcc 15 在 `CallContext.h` 处触发编译器内部错误），CMake >= 3.24，
+Boost（filesystem、system、program_options，以及 folly 所需的其他组件），glog、double-conversion、libevent、
 OpenSSL，以及 rdma-core 头文件/库（`libibverbs`，当前版本即使只用 TCP 也需要）。
-folly、fmt、scnlib、toml11、zstd 和 googletest 为 git 子模块（`git submodule update --init`）；folly 使用
+folly、fmt、gflags、scnlib、toml11、zstd 和 googletest 为 git 子模块（`git submodule update --init`）；folly 使用
 上游原版（v2026.12.07.00），不打补丁。
 
 ```sh
