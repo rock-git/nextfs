@@ -102,6 +102,18 @@ add_subdirectory(src/raft)
 add_library(nextfs-rpc STATIC ${NEXTFS_RPC_SOURCES})
 target_include_directories(nextfs-rpc PUBLIC ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/compat ${IBVERBS_INCLUDE_DIR})  # root: ZSTD.h includes "third_party/zstd/lib/zstd.h"
 target_link_libraries(nextfs-rpc PUBLIC folly Boost::filesystem Boost::system Boost::program_options scn::scn toml11 libzstd_static ${IBVERBS_LIBRARY} Threads::Threads)
+# ConfigBase.cc defines gflags; the linker needs the library on the command line.
+if(TARGET gflags_static)
+  target_link_libraries(nextfs-rpc PUBLIC gflags_static)
+elseif(TARGET gflags)
+  target_link_libraries(nextfs-rpc PUBLIC gflags)
+endif()
+# Raft RPC transport: nextfs-raft stays independent of the network library.
+add_library(nextfs-raft-rpc STATIC src/raft/rpc/Transport.cc)
+target_include_directories(nextfs-raft-rpc PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(nextfs-raft-rpc PUBLIC nextfs-raft nextfs-rpc)
+target_compile_features(nextfs-raft-rpc PUBLIC cxx_std_20)
+target_compile_options(nextfs-raft-rpc PRIVATE -Wall -Wextra)
 target_compile_options(nextfs-rpc PRIVATE -Wall -Wextra)
 # Pull in src/common/utils/LogFormatter.cc, whose strong folly::initializeLoggerDB overrides folly's weak default.
 target_link_options(nextfs-rpc INTERFACE -Wl,-u,_ZN5folly18initializeLoggerDBERNS_8LoggerDBE)

@@ -9,7 +9,7 @@
 导出自 3FS 提交 `UPSTREAM_COMMIT`。头文件路径（`common/...`）保持不变，命名空间为 `nextfs::`（上游为 `hf3fs::`），
 线上协议与 3FS 相同，3FS 的修复可以通过 `scripts/sync_upstream.sh` 重新应用。
 
-Raft 一致性库（`nextfs-raft`，尚未接入 RPC 层）：见 [src/raft/README.md](src/raft/README.md)。
+Raft 一致性库（`nextfs-raft`）及其 RPC 传输（`nextfs-raft-rpc`）：见 [src/raft/README.md](src/raft/README.md)。
 
 ## 构建
 
@@ -24,6 +24,7 @@ cmake -S . -B build -G Ninja            # 使用 clang 时加上 -DCMAKE_CXX_COM
 cmake --build build
 ctest --test-dir build
 ./build/examples/echo
+./build/examples/raft_cluster
 ```
 
 注意：
