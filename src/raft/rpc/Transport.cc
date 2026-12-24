@@ -2,9 +2,13 @@
 
 #include "common/serde/CallContext.h"
 #include "common/serde/ClientContext.h"
+#include "common/utils/Duration.h"
 #include "raft/rpc/Service.h"
 
+#include <folly/coro/BlockingWait.h>
+#include <folly/coro/Collect.h>
 #include <utility>
+#include <vector>
 
 namespace nextfs::raft::rpc {
 namespace {
@@ -23,12 +27,19 @@ net::Server::Config make_server_config(const RpcNetworkOptions& options) {
 
 void RpcMessageBus::send(const Envelope& message) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (outbound_.size() >= max_queued) {
+    return;
+  }
   outbound_.push_back(message);
 }
 
-void RpcMessageBus::enqueue_inbound(Envelope message) {
+bool RpcMessageBus::try_enqueue_inbound(Envelope message) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (inbound_.size() >= max_queued) {
+    return false;
+  }
   inbound_.push_back(std::move(message));
+  return true;
 }
 
 std::deque<Envelope> RpcMessageBus::take_inbound() {
@@ -57,32 +68,73 @@ bool RpcMessageBus::outbound_empty() const {
 
 class RpcNetwork::Service final : public serde::ServiceWrapper<RpcNetwork::Service, RaftRpc> {
  public:
-  explicit Service(RpcMessageBus* bus) : bus_(bus) {}
+  Service(NodeId self, RpcMessageBus* bus) : self_(self), bus_(bus) {}
 
   CoTryTask<DeliverAck> deliver(serde::CallContext&, const EnvelopeMessage& req) {
-    bus_->enqueue_inbound(req);
+    if (req.to != self_) {
+      co_return makeError(RPCCode::kRequestRefused, "raft envelope addressed to another node");
+    }
+    if (!bus_->try_enqueue_inbound(req)) {
+      co_return makeError(StatusCode::kQueueFull, "raft inbound queue is full");
+    }
     co_return DeliverAck{};
   }
 
  private:
+  NodeId self_;
   RpcMessageBus* bus_;
 };
 
-RpcNetwork::RpcNetwork(RpcNetworkOptions options)
-    : options_(std::move(options)),
-      server_config_(make_server_config(options_)),
-      server_(server_config_),
-      client_(client_config_) {}
+RpcNetwork::RpcNetwork(NodeId self, RpcNetworkOptions options)
+    : self_(self),
+      options_(std::move(options)),
+      server_config_(make_server_config(options_)) {
+  client_config_.set_default_timeout(200_ms);
+  open_endpoints();
+}
 
 RpcNetwork::~RpcNetwork() { stop(); }
+
+void RpcNetwork::open_endpoints() {
+  server_ = std::make_unique<net::Server>(server_config_);
+  client_ = std::make_unique<net::Client>(client_config_, "RaftCli");
+  service_registered_ = false;
+}
 
 Result<Void> RpcNetwork::start() {
   if (started_) {
     return Void{};
   }
-  RETURN_ON_ERROR(server_.addSerdeService(std::make_unique<Service>(&bus_)));
-  RETURN_ON_ERROR(server_.setup());
-  RETURN_ON_ERROR(server_.start());
+  if (stopped_once_) {
+    open_endpoints();
+    stopped_once_ = false;
+  }
+  if (!service_registered_) {
+    auto added = server_->addSerdeService(std::make_unique<Service>(self_, &bus_));
+    if (added.hasError()) {
+      open_endpoints();
+      return added;
+    }
+    service_registered_ = true;
+  }
+  auto setup = server_->setup();
+  if (setup.hasError()) {
+    open_endpoints();
+    return setup;
+  }
+  auto started = server_->start();
+  if (started.hasError()) {
+    server_->stopAndJoin();
+    open_endpoints();
+    return started;
+  }
+  auto client_started = client_->start("RaftCli");
+  if (client_started.hasError()) {
+    server_->stopAndJoin();
+    client_->stopAndJoin();
+    open_endpoints();
+    return client_started;
+  }
   started_ = true;
   return Void{};
 }
@@ -91,12 +143,14 @@ void RpcNetwork::stop() {
   if (!started_) {
     return;
   }
-  server_.stopAndJoin();
+  server_->stopAndJoin();
+  client_->stopAndJoin();
   started_ = false;
+  stopped_once_ = true;
 }
 
 net::Address RpcNetwork::address() const {
-  const auto& addresses = server_.groups().front()->addressList();
+  const auto& addresses = server_->groups().front()->addressList();
   if (addresses.empty()) {
     return net::Address{};
   }
@@ -109,14 +163,27 @@ void RpcNetwork::set_peers(const std::map<NodeId, net::Address>& peers) { peers_
 
 void RpcNetwork::flush() {
   auto outbound = bus_.take_outbound();
+  if (outbound.empty() || client_ == nullptr) {
+    return;
+  }
+  std::vector<CoTask<void>> sends;
+  sends.reserve(outbound.size());
   for (Envelope& message : outbound) {
     const auto peer = peers_.find(message.to);
     if (peer == peers_.end()) {
       continue;
     }
-    auto ctx = client_.serdeCtx(peer->second);
-    (void)RaftRpc<>{}.deliverSync(ctx, message);
+    auto ctx = client_->serdeCtx(peer->second);
+    sends.push_back([](serde::ClientContext ctx, Envelope envelope) -> CoTask<void> {
+      (void)co_await RaftRpc<>{}.deliver(ctx, envelope);
+    }(std::move(ctx), std::move(message)));
   }
+  if (sends.empty()) {
+    return;
+  }
+  // Wait for this batch so the caller's next deliver() can observe replies,
+  // but send to every peer concurrently so one slow peer does not stall the rest.
+  folly::coro::blockingWait(folly::coro::collectAllRange(std::move(sends)));
 }
 
 std::deque<Envelope> RpcNetwork::poll() { return bus_.take_inbound(); }
@@ -129,7 +196,7 @@ RpcReplica::RpcReplica(NodeId id,
                        GroupId group)
     : storage_(std::move(storage)),
       state_machine_(std::move(state_machine)),
-      network_(std::move(network)),
+      network_(id, std::move(network)),
       node_(std::make_unique<RaftNode>(id, std::move(config), storage_, state_machine_, &network_.bus(), group)) {}
 
 Result<Void> RpcReplica::start() { return network_.start(); }
@@ -150,6 +217,9 @@ std::size_t RpcReplica::deliver() {
   auto inbound = network_.poll();
   const std::size_t count = inbound.size();
   for (const Envelope& message : inbound) {
+    if (message.to != node_->id()) {
+      continue;
+    }
     node_->on_message(message);
   }
   return count;
