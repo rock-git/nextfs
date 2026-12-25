@@ -101,8 +101,9 @@ if(NOT TARGET libfuse)
 endif()
 
 file(GLOB_RECURSE NEXTFS_RPC_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/*.cc)
-list(FILTER NEXTFS_RPC_SOURCES EXCLUDE REGEX "/src/raft/")  # built as nextfs-raft
+list(FILTER NEXTFS_RPC_SOURCES EXCLUDE REGEX "/src/(raft|meta)/")  # built as nextfs-raft, nextfs-meta-*
 add_subdirectory(src/raft)
+add_subdirectory(src/meta/core)
 add_library(nextfs-rpc STATIC ${NEXTFS_RPC_SOURCES})
 target_include_directories(nextfs-rpc PUBLIC ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/compat ${IBVERBS_INCLUDE_DIR})  # root: ZSTD.h includes "third_party/zstd/lib/zstd.h"
 target_link_libraries(nextfs-rpc PUBLIC folly Boost::filesystem Boost::system Boost::program_options scn::scn toml11 libzstd_static ${IBVERBS_LIBRARY} Threads::Threads)
