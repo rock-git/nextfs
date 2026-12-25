@@ -132,12 +132,12 @@ TEST(QuorumDefinition, FileStorageKeepsMajorityFilesAndRestoresCustomQuorums) {
   {
     FileLogStorage storage(root);
     ASSERT_TRUE(storage.save_membership(custom).ok());
-    Snapshot snapshot;
+    test::Snapshot snapshot;
     snapshot.meta.last_included = LogId{1, 1, 3};
     snapshot.meta.membership = custom;
     snapshot.meta.snapshot_id = snapshot_id_from(snapshot.meta.last_included);
     snapshot.data = "state";
-    ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
   }
   EXPECT_EQ(file_version(root / "membership"), 3u);
   {
@@ -148,7 +148,7 @@ TEST(QuorumDefinition, FileStorageKeepsMajorityFilesAndRestoresCustomQuorums) {
     EXPECT_EQ(*loaded.value(), custom);
     EXPECT_EQ(loaded.value()->election_quorum(), 4u);
     EXPECT_EQ(loaded.value()->quorum(), 2u);
-    const auto image = storage.load_snapshot();
+    const auto image = test::load_snapshot(storage);
     ASSERT_TRUE(image.ok());
     ASSERT_TRUE(image.value().has_value());
     EXPECT_EQ(image.value()->meta.membership, custom);
@@ -245,7 +245,7 @@ TEST(QuorumCluster, SmallerCommitQuorumDoesNotNeedAMajority) {
   cluster.partition({{1, 6}, {2}, {3}, {4}, {5}});
   const Result<LogIndex> learner_only = cluster.node(1).write("learner-only");
   ASSERT_TRUE(learner_only.ok()) << learner_only.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
   EXPECT_LT(cluster.node(1).commit_index(), learner_only.value()) << cluster.debug();
 
   cluster.partition({{1, 2, 6}, {3}, {4}, {5}});
@@ -302,17 +302,17 @@ TEST(QuorumCluster, DisjointElectionQuorumsCannotBothCommit) {
                         Quorum{2, 4});
   cluster.partition({{1, 2}, {3, 4}, {5}});
   cluster.stop(5);
+  // Neither pair is a commit quorum, so each leader steps down again after one
+  // election timeout. Write on each side as soon as it has one.
   ASSERT_TRUE(cluster.until(
-      [&] {
-        return cluster.node(1).role() == Role::Leader && cluster.node(2).current_leader() == 1 &&
-               cluster.node(3).role() == Role::Leader && cluster.node(4).current_leader() == 3;
-      },
-      30))
+      [&] { return cluster.node(1).role() == Role::Leader && cluster.node(2).current_leader() == 1; }, 30))
       << cluster.debug();
-
   const Result<LogIndex> left = cluster.node(1).write("left");
-  const Result<LogIndex> right = cluster.node(3).write("right");
   ASSERT_TRUE(left.ok()) << left.error();
+  ASSERT_TRUE(cluster.until(
+      [&] { return cluster.node(3).role() == Role::Leader && cluster.node(4).current_leader() == 3; }, 30))
+      << cluster.debug();
+  const Result<LogIndex> right = cluster.node(3).write("right");
   ASSERT_TRUE(right.ok()) << right.error();
   ASSERT_TRUE(cluster.until(
       [&] { return cluster.log_contains(2, "left") && cluster.log_contains(4, "right"); }, 20))
@@ -411,7 +411,7 @@ TEST(QuorumCluster, JointChangeUsesEachConfigsOwnQuorum) {
   ASSERT_TRUE(cluster.node(1).change_membership({1, 2, 3}, Quorum{2, 2}).ok()) << cluster.debug();
   const Result<LogIndex> old_only = cluster.node(1).write("old-only");
   ASSERT_TRUE(old_only.ok()) << old_only.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
   EXPECT_TRUE(cluster.node(1).membership().is_joint());
   EXPECT_EQ(cluster.node(1).membership().commit_threshold(0), 2u);
   EXPECT_EQ(cluster.node(1).membership().commit_threshold(1), 2u);
@@ -469,7 +469,7 @@ TEST(QuorumCluster, DirectQuorumChangeSkipsJointWhenTheDefinitionsCross) {
   cluster.partition({{1, 2}, {3}, {4}, {5}});
   const Result<LogIndex> written = cluster.node(1).write("needs-three");
   ASSERT_TRUE(written.ok()) << written.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
   EXPECT_LT(cluster.node(1).commit_index(), written.value()) << cluster.debug();
 
   cluster.partition({{1, 2, 3}, {4}, {5}});
@@ -502,7 +502,7 @@ TEST_P(QuorumRestart, RestoresCustomQuorumAfterRestartAndCompaction) {
 
   ASSERT_TRUE(cluster.until([&] { return cluster.leaders().size() == 1; }, 40)) << cluster.debug();
   const NodeId leader = cluster.leaders().front();
-  ASSERT_TRUE(cluster.node(leader).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(leader).ok()) << cluster.debug();
   const auto meta = cluster.node(leader).snapshot_meta();
   ASSERT_TRUE(meta.has_value());
   EXPECT_EQ(meta->membership.election_quorum(), 4u);

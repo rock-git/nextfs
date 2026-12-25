@@ -25,8 +25,10 @@ TEST(ClusterPartition, NoCommitWithoutMajorityAndRecoversAfterHeal) {
   EXPECT_EQ(cluster.node(1).commit_index(), commit_before) << cluster.debug();
   EXPECT_TRUE(cluster.machine(1).data().size() == 1) << cluster.debug();
 
-  // Node 1 is alone, so it remains a leader that cannot commit. Nodes 2 and 3
-  // elect a new leader among themselves.
+  // Node 1 is alone and cannot reach a quorum, so it has stepped down. Nodes 2
+  // and 3 elect a new leader among themselves.
+  EXPECT_NE(cluster.node(1).role(), Role::Leader) << cluster.debug();
+  EXPECT_NE(cluster.node(1).current_leader(), 1u) << cluster.debug();
   ASSERT_TRUE(cluster.until(
       [&] {
         const bool node2_leads = cluster.node(2).role() == Role::Leader &&
@@ -72,6 +74,21 @@ TEST(ClusterPartition, NoCommitWithoutMajorityAndRecoversAfterHeal) {
     EXPECT_EQ(cluster.machine(id).data().back(), "after") << cluster.debug();
     EXPECT_FALSE(cluster.log_contains(id, "lonely")) << cluster.debug();
   }
+}
+
+TEST(ClusterPartition, LeaderWithoutQuorumStepsDownWithoutATermBump) {
+  test::Cluster cluster({1, 2, 3}, test::fast_config(4), true);
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 20)) << cluster.debug();
+  const Term term = cluster.node(1).term();
+
+  cluster.isolate(1);
+  cluster.tick_n(3);
+  EXPECT_EQ(cluster.node(1).role(), Role::Leader) << cluster.debug();
+  cluster.tick_n(2);
+  EXPECT_NE(cluster.node(1).role(), Role::Leader) << cluster.debug();
+  EXPECT_EQ(cluster.node(1).term(), term);
+  EXPECT_FALSE(cluster.node(1).vote().committed);
+  EXPECT_EQ(cluster.node(1).write("late").error(), Error::NotLeader);
 }
 
 }  // namespace

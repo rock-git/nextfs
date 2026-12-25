@@ -11,6 +11,9 @@
 #include <utility>
 #include <variant>
 
+#include <sys/mman.h>
+#include <sys/stat.h>
+
 namespace nextfs::raft {
 namespace {
 
@@ -42,6 +45,9 @@ RaftNode::RaftNode(NodeId id,
       state_machine_(std::move(state_machine)),
       bus_(bus),
       engine_(id, std::move(config)) {
+  if (storage_->deferred_durability()) {
+    engine_.set_deferred_durability();
+  }
   restore_if_present();
 }
 
@@ -409,48 +415,133 @@ Result<LogIndex> RaftNode::poll_linearizable_read(std::uint64_t id) {
   return Result<LogIndex>::failure(Error::Rejected);
 }
 
-Result<void> RaftNode::trigger_snapshot() {
+Result<SnapshotFile> RaftNode::begin_snapshot(LogId last_executed) {
   if (failed_) {
-    return Result<void>::failure(Error::Storage);
+    return Result<SnapshotFile>::failure(Error::Storage);
   }
   if (!initialized_) {
-    return Result<void>::failure(Error::NotInitialized);
+    return Result<SnapshotFile>::failure(Error::NotInitialized);
   }
-  const SnapshotBuild built = engine_.begin_snapshot();
-  if (!built.started) {
-    return Result<void>::failure(Error::Rejected);
+  if (pending_ || engine_.installing() || last_executed.index <= engine_.compacted_index() ||
+      engine_.log_id(last_executed.index) != last_executed) {
+    return Result<SnapshotFile>::failure(Error::Rejected);
   }
-  try {
-    apply(built.step);
-    if (!failed_ && role() == Role::Leader) {
-      apply(engine_.replicate_now());
-    }
-  } catch (const std::runtime_error&) {
-    return Result<void>::failure(Error::Storage);
+  Result<UniqueFd> file = storage_->create_snapshot();
+  if (!file.ok()) {
+    return Result<SnapshotFile>::failure(file.error());
   }
+  SnapshotFile out;
+  out.meta.last_included = last_executed;
+  out.meta.membership = engine_.membership_at(last_executed.index);
+  out.meta.snapshot_id = snapshot_id_from(last_executed);
+  out.file = std::move(file).value();
+  pending_ = PendingSnapshot{SnapshotInfo{out.meta, 0}};
+  return Result<SnapshotFile>::success(std::move(out));
+}
+
+Result<void> RaftNode::finish_snapshot(const SnapshotMeta& meta) {
   if (failed_) {
     return Result<void>::failure(Error::Storage);
   }
-  return Result<void>::success();
+  if (!snapshot_pending(meta) || pending_->finished) {
+    return Result<void>::failure(Error::Rejected);
+  }
+  // The owner wrote through its own descriptor, so ask the file for its size.
+  Result<UniqueFd> file = storage_->pending_snapshot();
+  struct stat st {};
+  if (!file.ok() || ::fstat(file.value().get(), &st) != 0) {
+    abort_snapshot();
+    return Result<void>::failure(Error::Storage);
+  }
+  pending_->info.size = static_cast<std::uint64_t>(st.st_size);
+  pending_->finished = true;
+  guarded([this] { check_snapshot(); });
+  return failed_ ? Result<void>::failure(Error::Storage) : Result<void>::success();
+}
+
+void RaftNode::abort_snapshot() {
+  if (pending_ && !pending_->adopting) {
+    storage_->discard_snapshot();
+    pending_.reset();
+  }
+}
+
+void RaftNode::check_snapshot() {
+  if (!pending_ || pending_->adopting) {
+    return;
+  }
+  const LogId id = pending_->info.meta.last_included;
+  // A newer image was installed, or the entry was truncated or replaced.
+  if (engine_.compacted_index() >= id.index || engine_.log_id(id.index) != id) {
+    abort_snapshot();
+    return;
+  }
+  if (!pending_->finished || engine_.commit_index() < id.index) {
+    return;
+  }
+  pending_->adopting = true;
+  check(storage_->adopt_snapshot(pending_->info, false));
+  if (!storage_->deferred_durability()) {
+    on_snapshot_adopted(false, true);
+  }
+}
+
+void RaftNode::on_snapshot_adopted(bool received, bool ok) {
+  guarded([&] {
+    if (received) {
+      const std::optional<SnapshotInfo> installing = engine_.installing();
+      if (ok && installing) {
+        load_state_machine(installing->meta, installing->size);
+      }
+      apply(engine_.on_install_adopted(ok));
+    } else if (pending_) {
+      SnapshotInfo info = std::move(pending_->info);
+      pending_.reset();
+      apply(engine_.on_local_snapshot(std::move(info)));
+    }
+  });
+}
+
+void RaftNode::load_state_machine(const SnapshotMeta& meta, std::uint64_t size) {
+  const UniqueFd file = check(storage_->open_snapshot(meta.last_included.index));
+  void* data = size == 0 ? nullptr : ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file.get(), 0);
+  if (data == MAP_FAILED) {
+    check(Result<void>::failure(Error::Storage));
+  }
+  const Result<void> loaded =
+      state_machine_->install_snapshot(meta, std::string_view(static_cast<const char*>(data), size));
+  if (data != nullptr) {
+    ::munmap(data, size);
+  }
+  check(loaded);
 }
 
 void RaftNode::tick() {
-  if (failed_ || !initialized_) {
-    return;
-  }
-  apply(engine_.on_tick());
+  guarded([this] { apply(engine_.on_tick()); });
 }
 
 void RaftNode::on_message(const Envelope& message) {
-  if (failed_ || !initialized_) {
-    return;
-  }
   // A payload for another group is not a stale term or a conflicting log.
   // Drop it before the engine can vote, append, or install a snapshot.
   if (message.group != group_) {
     return;
   }
-  dispatch(message);
+  guarded([&] { dispatch(message); });
+}
+
+bool RaftNode::apply_committed(std::chrono::steady_clock::time_point deadline) {
+  const auto behind = [this] { return !failed_ && engine_.last_applied() < engine_.commit_index(); };
+  while (behind()) {
+    guarded([this] { apply(engine_.take_applies(16)); });
+    if (std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+  }
+  return behind();
+}
+
+void RaftNode::on_durable(std::uint64_t epoch, LogIndex index) {
+  guarded([&] { apply(engine_.on_durable(epoch, index)); });
 }
 
 void RaftNode::restore_if_present() {
@@ -463,12 +554,13 @@ void RaftNode::restore_if_present() {
   auto snapshot = check(storage_->load_snapshot());
   if (snapshot && state_machine_ &&
       state_machine_->last_applied() < snapshot->meta.last_included.index) {
-    check(state_machine_->install_snapshot(snapshot->meta, snapshot->data));
+    load_state_machine(snapshot->meta, snapshot->size);
   }
   auto stored = check(storage_->read(1, UINT64_MAX));
+  const LogId start = check(storage_->log_start());
   const LogIndex already_applied = state_machine_ ? state_machine_->last_applied() : 0;
   apply(engine_.recover(std::move(*membership), restored, std::move(stored), already_applied,
-                        std::move(snapshot)));
+                        std::move(snapshot), start));
   initialized_ = true;
 }
 
@@ -481,6 +573,8 @@ void RaftNode::apply(const StepResult& step) {
   // and the state-machine cursor covers the index.
   ++apply_depth_;
   std::vector<Command> reads;
+  // Set by a synchronous storage once a received image has been adopted.
+  std::optional<bool> install;
   try {
     for (const Command& command : step.commands) {
       switch (command.kind) {
@@ -499,18 +593,22 @@ void RaftNode::apply(const StepResult& step) {
         case CommandKind::Apply:
           check(state_machine_->apply(command.entry));
           break;
-        case CommandKind::SaveSnapshot: {
-          Snapshot image = command.snapshot;
-          if (command.build_snapshot) {
-            image.data = check(state_machine_->build_snapshot());
-            engine_.store_snapshot_bytes(image.data);
+        case CommandKind::WriteChunk:
+          // A lost chunk fails the adoption, and the leader starts over.
+          (void)storage_->write_snapshot_chunk(command.offset, command.data);
+          break;
+        case CommandKind::AdoptSnapshot: {
+          const Result<void> adopted = storage_->adopt_snapshot(command.snapshot, true);
+          if (!storage_->deferred_durability()) {
+            install = adopted.ok();
           }
-          check(storage_->save_snapshot(image));
-          check(state_machine_->install_snapshot(image.meta, image.data));
           break;
         }
         case CommandKind::Purge:
           check(storage_->purge_through(command.index));
+          break;
+        case CommandKind::ResetLog:
+          check(storage_->reset_log(command.id));
           break;
         case CommandKind::ReadReady:
         case CommandKind::ReadAborted:
@@ -529,8 +627,12 @@ void RaftNode::apply(const StepResult& step) {
   for (const Outbound& message : step.outbound) {
     send(message.to, message.payload);
   }
+  if (install) {
+    on_snapshot_adopted(true, *install);
+  }
   --apply_depth_;
   if (apply_depth_ == 0 && !failed_) {
+    check_snapshot();
     flush_reads();
   }
 }
@@ -585,6 +687,18 @@ void RaftNode::send(NodeId to, Payload payload) {
   envelope.to = to;
   envelope.payload = std::move(payload);
   envelope.group = group_;
+  if (auto* chunk = std::get_if<InstallSnapshotRequest>(&envelope.payload)) {
+    const LogIndex index = chunk->meta.last_included.index;
+    if (index != image_index_) {
+      Result<UniqueFd> file = storage_->open_snapshot(index);
+      if (!file.ok()) {
+        return;
+      }
+      image_ = std::make_shared<const UniqueFd>(std::move(file).value());
+      image_index_ = index;
+    }
+    chunk->file = image_;
+  }
   bus_->send(envelope);
 }
 
@@ -610,13 +724,17 @@ void RaftNode::dispatch(const Envelope& message) {
         } else if constexpr (std::is_same_v<T, AppendEntriesRequest>) {
           AppendStep step = engine_.on_append(payload);
           apply(step.step);
-          send(message.from, step.response);
+          if (!step.deferred) {
+            send(message.from, step.response);
+          }
         } else if constexpr (std::is_same_v<T, AppendEntriesResponse>) {
           apply(engine_.on_append_response(message.from, payload));
         } else if constexpr (std::is_same_v<T, InstallSnapshotRequest>) {
           InstallStep step = engine_.on_install(payload);
           apply(step.step);
-          send(message.from, step.response);
+          if (!step.deferred) {
+            send(message.from, step.response);
+          }
         } else if constexpr (std::is_same_v<T, InstallSnapshotResponse>) {
           apply(engine_.on_install_response(message.from, payload));
         } else if constexpr (std::is_same_v<T, TimeoutNow>) {

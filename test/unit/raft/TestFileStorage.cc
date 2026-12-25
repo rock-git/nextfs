@@ -243,7 +243,7 @@ TEST(FileLogStorage, LearnerMembershipAndSnapshotRoundTrip) {
   const std::filesystem::path path = dir.path();
   const Membership learners{{1, 2, 3}, {5, 4}};
   const Membership demotion = Membership::joint_of({1, 2, 3}, {1, 2}, {4}, {3, 4});
-  Snapshot snapshot;
+  test::Snapshot snapshot;
   snapshot.meta.last_included = LogId{2, 1, 2};
   snapshot.meta.membership = learners;
   snapshot.meta.snapshot_id = snapshot_id_from(snapshot.meta.last_included);
@@ -252,14 +252,14 @@ TEST(FileLogStorage, LearnerMembershipAndSnapshotRoundTrip) {
   {
     FileLogStorage storage(path);
     ASSERT_TRUE(storage.save_membership(learners).ok());
-    ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
     const auto loaded = storage.load_membership();
     ASSERT_TRUE(loaded.ok());
     ASSERT_TRUE(loaded.value().has_value());
     EXPECT_EQ(*loaded.value(), learners);
     EXPECT_EQ(loaded.value()->learners(), (std::vector<NodeId>{4, 5}));
     EXPECT_EQ(loaded.value()->quorum(), 2u);
-    const auto image = storage.load_snapshot();
+    const auto image = test::load_snapshot(storage);
     ASSERT_TRUE(image.ok());
     ASSERT_TRUE(image.value().has_value());
     EXPECT_EQ(image.value()->meta.membership, learners);
@@ -277,7 +277,7 @@ TEST(FileLogStorage, LearnerMembershipAndSnapshotRoundTrip) {
   EXPECT_EQ(loaded.value()->learners(), (std::vector<NodeId>{4}));
   EXPECT_TRUE(loaded.value()->has_uniform_learner_override());
   EXPECT_EQ(loaded.value()->learners_after_joint(), (std::vector<NodeId>{3, 4}));
-  const auto image = reopened.load_snapshot();
+  const auto image = test::load_snapshot(reopened);
   ASSERT_TRUE(image.ok()) << image.error();
   ASSERT_TRUE(image.value().has_value());
   EXPECT_EQ(image.value()->meta.membership.learners(), (std::vector<NodeId>{4, 5}));
@@ -376,7 +376,7 @@ TEST(FileLogStorage, AppendAndReadPayloads) {
 TEST(FileLogStorage, TruncateDropsOnlyTheSuffix) {
   TempDir dir;
   const std::filesystem::path path = dir.path();
-  const auto log_path = path / "log";
+  const auto log_path = path / "log.1";
   {
     FileLogStorage storage(path);
     ASSERT_TRUE(storage.append({
@@ -466,7 +466,7 @@ TEST(FileLogStorage, ReopenRestoresVoteMembershipAndLog) {
 
 TEST(FileLogStorage, TornTailIsDiscarded) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
+  const auto log_path = dir.path() / "log.1";
   {
     FileLogStorage storage(dir.path());
     ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
@@ -513,7 +513,7 @@ TEST(FileLogStorage, TornTailIsDiscarded) {
 
 TEST(FileLogStorage, CorruptLastChecksumIsDiscarded) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
+  const auto log_path = dir.path() / "log.1";
   {
     FileLogStorage storage(dir.path());
     ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
@@ -536,7 +536,7 @@ TEST(FileLogStorage, CorruptLastChecksumIsDiscarded) {
 
 TEST(FileLogStorage, CorruptLengthPrefixDoesNotTruncate) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
+  const auto log_path = dir.path() / "log.1";
   {
     FileLogStorage storage(dir.path());
     ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
@@ -544,9 +544,10 @@ TEST(FileLogStorage, CorruptLengthPrefixDoesNotTruncate) {
   std::string bytes = read_bytes(log_path);
   ASSERT_GT(bytes.size(), 16u);
   const auto original_size = bytes.size();
-  // First record's body_len. Its length checksum stays put, so this is not a
-  // torn tail and must not swallow the later records.
-  bytes[8] = static_cast<char>(static_cast<unsigned char>(bytes[8]) ^ 0xffu);
+  // First record's body_len, after the 44 byte segment header. Its length
+  // checksum stays put, so this is not a torn tail and must not swallow the
+  // later records.
+  bytes[44] = static_cast<char>(static_cast<unsigned char>(bytes[44]) ^ 0xffu);
   write_bytes(log_path, bytes);
 
   FileLogStorage storage(dir.path());
@@ -559,7 +560,7 @@ TEST(FileLogStorage, CorruptLengthPrefixDoesNotTruncate) {
 
 TEST(FileLogStorage, MiddleChecksumFailureIsFatal) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
+  const auto log_path = dir.path() / "log.1";
   {
     FileLogStorage storage(dir.path());
     ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
@@ -567,7 +568,7 @@ TEST(FileLogStorage, MiddleChecksumFailureIsFatal) {
   std::string bytes = read_bytes(log_path);
   ASSERT_GT(bytes.size(), 40u);
   const auto original_size = bytes.size();
-  bytes[20] = static_cast<char>(static_cast<unsigned char>(bytes[20]) ^ 0xffu);
+  bytes[56] = static_cast<char>(static_cast<unsigned char>(bytes[56]) ^ 0xffu);
   write_bytes(log_path, bytes);
 
   FileLogStorage storage(dir.path());
@@ -578,18 +579,11 @@ TEST(FileLogStorage, MiddleChecksumFailureIsFatal) {
   EXPECT_FALSE(storage.append({app(4, "nope")}).ok());
 }
 
-TEST(FileLogStorage, ShortHeaderIsRewrittenEmpty) {
+TEST(FileLogStorage, SegmentWithAShortHeaderIsRemoved) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
-  {
-    FileLogStorage storage(dir.path());
-  }
-  {
-    std::string bytes = read_bytes(log_path);
-    ASSERT_GE(bytes.size(), 8u);
-    bytes.resize(3);
-    write_bytes(log_path, bytes);
-  }
+  const auto log_path = dir.path() / "log.1";
+  // A crash while the segment was being created.
+  write_bytes(log_path, "ERL");
 
   FileLogStorage storage(dir.path());
   const auto kept = storage.read(1, 10);
@@ -604,7 +598,7 @@ TEST(FileLogStorage, ShortHeaderIsRewrittenEmpty) {
 
 TEST(FileLogStorage, CorruptHeaderIsFatal) {
   TempDir dir;
-  const auto log_path = dir.path() / "log";
+  const auto log_path = dir.path() / "log.1";
   {
     FileLogStorage storage(dir.path());
     ASSERT_TRUE(storage.append({app(1, "one")}).ok());
@@ -625,7 +619,7 @@ TEST(FileLogStorage, CorruptHeaderIsFatal) {
 TEST(FileLogStorage, NonContiguousAppendDoesNotCorrupt) {
   TempDir dir;
   const std::filesystem::path path = dir.path();
-  const auto log_path = path / "log";
+  const auto log_path = path / "log.1";
   {
     FileLogStorage storage(path);
     const auto skipped_front = storage.append({app(2, "skip")});
@@ -688,8 +682,8 @@ TEST(FileLogStorage, CorruptVoteDoesNotDropTheLog) {
   EXPECT_EQ(kept.value()[0].data, "kept");
 }
 
-Snapshot group_image(LogId id, Membership membership, std::string data) {
-  Snapshot snapshot;
+test::Snapshot group_image(LogId id, Membership membership, std::string data) {
+  test::Snapshot snapshot;
   snapshot.meta.last_included = id;
   snapshot.meta.membership = std::move(membership);
   snapshot.meta.snapshot_id = snapshot_id_from(id);
@@ -702,8 +696,8 @@ TEST(FileLogStorage, GroupsKeepSeparateLogsVotesAndSnapshots) {
   const std::filesystem::path root = dir.path();
   EXPECT_NE(FileLogStorage::group_directory(root, 1), FileLogStorage::group_directory(root, 2));
 
-  const Snapshot snap1 = group_image(LogId{1, 1, 1}, Membership{{1, 2}}, "snap-group-1");
-  const Snapshot snap2 = group_image(LogId{2, 3, 1}, Membership{{1, 2, 3}}, "snap-group-2");
+  const test::Snapshot snap1 = group_image(LogId{1, 1, 1}, Membership{{1, 2}}, "snap-group-1");
+  const test::Snapshot snap2 = group_image(LogId{2, 3, 1}, Membership{{1, 2, 3}}, "snap-group-2");
   Vote vote1;
   vote1.leader = LeaderId{4, 1};
   vote1.committed = true;
@@ -720,24 +714,24 @@ TEST(FileLogStorage, GroupsKeepSeparateLogsVotesAndSnapshots) {
     ASSERT_TRUE(second->save_membership(Membership{{1, 2, 3}}).ok());
     ASSERT_TRUE(first->append({app(1, "group-one-payload"), app(2, "group-one-more")}).ok());
     ASSERT_TRUE(second->append({app(1, "group-two-payload")}).ok());
-    ASSERT_TRUE(first->save_snapshot(snap1).ok());
+    ASSERT_TRUE(test::save_snapshot(*first, snap1).ok());
     ASSERT_TRUE(first->purge_through(1).ok());
-    ASSERT_TRUE(second->save_snapshot(snap2).ok());
+    ASSERT_TRUE(test::save_snapshot(*second, snap2).ok());
 
-    EXPECT_FALSE(std::filesystem::exists(root / "log"));
+    EXPECT_FALSE(std::filesystem::exists(root / "log.1"));
     EXPECT_FALSE(std::filesystem::exists(root / "vote"));
-    EXPECT_FALSE(std::filesystem::exists(root / "snapshot"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(FileLogStorage::group_directory(root, 1) / "log"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(FileLogStorage::group_directory(root, 2) / "log"));
+    EXPECT_FALSE(std::filesystem::exists(root / "snapshot.meta"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(FileLogStorage::group_directory(root, 1) / "log.1"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(FileLogStorage::group_directory(root, 2) / "log.1"));
 
-    const std::string log1 = read_bytes(FileLogStorage::group_directory(root, 1) / "log");
-    const std::string log2 = read_bytes(FileLogStorage::group_directory(root, 2) / "log");
+    const std::string log1 = read_bytes(FileLogStorage::group_directory(root, 1) / "log.1");
+    const std::string log2 = read_bytes(FileLogStorage::group_directory(root, 2) / "log.1");
     EXPECT_NE(log1, log2);
     EXPECT_EQ(log1.find("group-two-payload"), std::string::npos);
     EXPECT_EQ(log2.find("group-one-payload"), std::string::npos);
     EXPECT_EQ(log2.find("group-one-more"), std::string::npos);
-    const std::string image1 = read_bytes(FileLogStorage::group_directory(root, 1) / "snapshot");
-    const std::string image2 = read_bytes(FileLogStorage::group_directory(root, 2) / "snapshot");
+    const std::string image1 = read_bytes(FileLogStorage::group_directory(root, 1) / "metadata.1");
+    const std::string image2 = read_bytes(FileLogStorage::group_directory(root, 2) / "metadata.1");
     EXPECT_NE(image1.find("snap-group-1"), std::string::npos);
     EXPECT_EQ(image1.find("snap-group-2"), std::string::npos);
     EXPECT_NE(image2.find("snap-group-2"), std::string::npos);
@@ -769,15 +763,16 @@ TEST(FileLogStorage, GroupsKeepSeparateLogsVotesAndSnapshots) {
     const auto entries2 = second->read(1, 10);
     ASSERT_TRUE(entries1.ok());
     ASSERT_TRUE(entries2.ok());
-    ASSERT_EQ(entries1.value().size(), 1u);
-    EXPECT_EQ(entries1.value().front().data, "group-one-more");
+    // Purge drops whole segments only, so entry 1 is still in the file.
+    ASSERT_EQ(entries1.value().size(), 2u);
+    EXPECT_EQ(entries1.value().back().data, "group-one-more");
     ASSERT_EQ(entries2.value().size(), 1u);
     EXPECT_EQ(entries2.value().front().data, "group-two-payload");
     EXPECT_FALSE(has_payload(entries1.value(), "group-two-payload"));
     EXPECT_FALSE(has_payload(entries2.value(), "group-one-payload"));
 
-    const auto shots1 = first->load_snapshot();
-    const auto shots2 = second->load_snapshot();
+    const auto shots1 = test::load_snapshot(*first);
+    const auto shots2 = test::load_snapshot(*second);
     ASSERT_TRUE(shots1.ok());
     ASSERT_TRUE(shots2.ok());
     ASSERT_TRUE(shots1.value().has_value());
@@ -792,12 +787,12 @@ TEST(FileLogStorage, GroupsKeepSeparateLogsVotesAndSnapshots) {
     FileLogStorage single(root);
     ASSERT_TRUE(single.append({app(1, "single-group-payload")}).ok());
   }
-  EXPECT_TRUE(std::filesystem::is_regular_file(root / "log"));
-  EXPECT_NE(read_bytes(root / "log").find("single-group-payload"), std::string::npos);
-  EXPECT_EQ(read_bytes(root / "log").find("group-one-more"), std::string::npos);
-  EXPECT_EQ(read_bytes(FileLogStorage::group_directory(root, 1) / "log").find("single-group-payload"),
+  EXPECT_TRUE(std::filesystem::is_regular_file(root / "log.1"));
+  EXPECT_NE(read_bytes(root / "log.1").find("single-group-payload"), std::string::npos);
+  EXPECT_EQ(read_bytes(root / "log.1").find("group-one-more"), std::string::npos);
+  EXPECT_EQ(read_bytes(FileLogStorage::group_directory(root, 1) / "log.1").find("single-group-payload"),
             std::string::npos);
-  EXPECT_EQ(read_bytes(FileLogStorage::group_directory(root, 2) / "log").find("single-group-payload"),
+  EXPECT_EQ(read_bytes(FileLogStorage::group_directory(root, 2) / "log.1").find("single-group-payload"),
             std::string::npos);
 }
 

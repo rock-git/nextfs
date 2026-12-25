@@ -2,7 +2,6 @@
 // Copyright 2026 easyraft contributors
 
 #include "raft/Engine.h"
-#include "raft/Storage.h"
 
 #include <algorithm>
 #include <sstream>
@@ -54,21 +53,15 @@ Command apply_command(LogEntry entry) {
   return command;
 }
 
-Command save_snapshot_command(Snapshot snapshot, bool build) {
-  Command command;
-  command.kind = CommandKind::SaveSnapshot;
-  command.snapshot = std::move(snapshot);
-  command.build_snapshot = build;
-  command.index = command.snapshot.meta.last_included.index;
-  return command;
-}
-
 Command purge_command(LogIndex index) {
   Command command;
   command.kind = CommandKind::Purge;
   command.index = index;
   return command;
 }
+
+// What an entry costs besides its payload, for the retention budget.
+constexpr std::size_t kEntryOverhead = 40;
 
 }  // namespace
 
@@ -84,66 +77,31 @@ StepResult Engine::recover(Membership membership,
                             Vote vote,
                             std::vector<LogEntry> log,
                             LogIndex already_applied,
-                            std::optional<Snapshot> snapshot) {
+                            std::optional<SnapshotInfo> snapshot,
+                            LogId start) {
   StepResult out;
-  log_ = std::move(log);
+  log_.assign(std::make_move_iterator(log.begin()), std::make_move_iterator(log.end()));
+  purged_ = start;
   incoming_.reset();
-  snapshot_.reset();
-  snapshot_data_ready_ = false;
-  if (snapshot && snapshot->meta.last_included.index > 0) {
-    const LogIndex covered = snapshot->meta.last_included.index;
-    const LogId covered_id = snapshot->meta.last_included;
-    bool saw_covered = false;
-    bool mismatch = false;
-    std::vector<LogEntry> kept;
-    kept.reserve(log_.size());
-    for (const LogEntry& entry : log_) {
-      if (entry.id.index < covered) {
-        saw_covered = true;
-        continue;
-      }
-      if (entry.id.index == covered) {
-        saw_covered = true;
-        if (entry.id != covered_id) {
-          mismatch = true;
-        }
-        continue;
-      }
-      kept.push_back(entry);
+  installing_snapshot_.reset();
+  snapshot_ = std::move(snapshot);
+  bool reset = false;
+  if (snapshot_) {
+    const LogId covered = snapshot_->meta.last_included;
+    const LogEntry* local = find(covered.index);
+    if (purged_ != covered && (local == nullptr || local->id != covered)) {
+      // The log ends short of the image, or went another way.
+      log_.clear();
+      purged_ = covered;
+      reset = true;
     }
-    if (!kept.empty() && kept.front().id.index != covered + 1) {
-      mismatch = true;
-      kept.clear();
-    }
-    for (std::size_t i = 1; i < kept.size(); ++i) {
-      if (kept[i].id.index != kept[i - 1].id.index + 1) {
-        mismatch = true;
-        kept.clear();
-        break;
-      }
-    }
-    if (mismatch) {
-      kept.clear();
-    }
-    log_ = std::move(kept);
-    snapshot_ = std::move(snapshot);
-    snapshot_data_ready_ = true;
     base_membership_ = snapshot_->meta.membership;
-    // Drop a conflicting suffix before the prefix. A crash between the two
-    // leaves the mismatched boundary in place, so the next open still sees it.
-    if (mismatch) {
-      out.commands.push_back(truncate_command(covered + 1));
-    }
-    if (saw_covered) {
-      out.commands.push_back(purge_command(covered));
-    }
   }
   const LogIndex compacted = compacted_index();
-  last_index_ = log_.empty() ? compacted : log_.back().id.index;
-  if (last_index_ < compacted) {
-    last_index_ = compacted;
-  }
+  last_index_ = log_.empty() ? purged_.index : log_.back().id.index;
   commit_index_ = compacted;
+  durable_ = last_index_;
+  forget_acks();
   if (already_applied < compacted) {
     already_applied = compacted;
   }
@@ -156,6 +114,12 @@ StepResult Engine::recover(Membership membership,
   reads_.clear();
   transfer_.reset();
   ever_contacted_ = false;
+  memberships_.clear();
+  for (const LogEntry& entry : log_) {
+    if (entry.id.index > compacted) {
+      index_membership(entry);
+    }
+  }
   if (!snapshot_) {
     base_membership_ = infer_base(membership);
   }
@@ -172,6 +136,12 @@ StepResult Engine::recover(Membership membership,
   }
   vote_ = vote;
   initialized_ = true;
+  if (reset) {
+    emit_reset(out, purged_);
+  } else {
+    // Redo a purge that a crash kept from running.
+    compact(out);
+  }
   return out;
 }
 
@@ -181,6 +151,15 @@ StepResult Engine::on_tick() {
     return out;
   }
   ++now_;
+  if (leading_ && !check_quorum()) {
+    // Same term, but no longer established: the committed bit would keep
+    // current_leader() naming this node.
+    vote_.committed = false;
+    out.commands.push_back(save_vote_command(vote_));
+    step_down(out);
+    next_election_at_ = now_ + election_timeout_ticks_;
+    return out;
+  }
   if (leading_) {
     ++ticks_since_heartbeat_;
     if (ticks_since_heartbeat_ >= static_cast<std::uint64_t>(config_.heartbeat_interval)) {
@@ -214,7 +193,7 @@ ProposeResult Engine::propose(std::string data) {
   append_local(result.step, EntryKind::Application, std::move(data));
   result.accepted = true;
   result.index = last_index_;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
@@ -247,7 +226,7 @@ ProposeResult Engine::change_membership(std::vector<NodeId> voters, Quorum quoru
   append_local(result.step, EntryKind::Membership, joint.encode_for_log(prior));
   result.accepted = true;
   result.index = joint_index;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
@@ -285,7 +264,7 @@ ProposeResult Engine::change_quorum(Quorum quorum) {
   }
   result.accepted = true;
   result.index = index;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
@@ -307,7 +286,7 @@ ProposeResult Engine::add_learner(NodeId learner) {
   append_local(result.step, EntryKind::Membership, next.encode_for_log(prior));
   result.accepted = true;
   result.index = index;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
@@ -333,7 +312,7 @@ ProposeResult Engine::remove_learner(NodeId learner) {
   append_local(result.step, EntryKind::Membership, next.encode_for_log(prior));
   result.accepted = true;
   result.index = index;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
@@ -367,20 +346,13 @@ ProposeResult Engine::demote_voter(NodeId voter) {
   append_local(result.step, EntryKind::Membership, joint.encode_for_log(prior));
   result.accepted = true;
   result.index = index;
-  replicate_all(result.step);
+  replicate_new(result.step);
   return result;
 }
 
 bool Engine::membership_changing() const {
-  if (membership_.is_joint()) {
-    return true;
-  }
-  for (const LogEntry& entry : log_) {
-    if (entry.kind == EntryKind::Membership && entry.id.index > commit_index_) {
-      return true;
-    }
-  }
-  return false;
+  return membership_.is_joint() ||
+         (!memberships_.empty() && memberships_.rbegin()->first > commit_index_);
 }
 
 VoteStep Engine::on_pre_vote(const VoteRequest& request) {
@@ -516,19 +488,24 @@ AppendStep Engine::on_append(const AppendEntriesRequest& request) {
   if (!leading_) {
     note_leader_contact();
   }
+  if (installing_snapshot_) {
+    // The log is about to change under it. The leader will resend.
+    step.deferred = true;
+    return step;
+  }
 
   if (!request.prev_log_id) {
-    if (compacted_index() > 0) {
-      // The leader is speaking from index 1, which this snapshot already replaced.
+    if (purged_.index > 0) {
+      // The leader is speaking from index 1, which has been purged.
       step.response.success = false;
       step.response.compacted = true;
       step.response.hint_next = first_available_index();
       step.response.responder_vote = vote_;
       return step;
     }
-  } else if (snapshot_ && *request.prev_log_id == snapshot_->meta.last_included) {
-    // The compacted prefix is the previous entry. Entries after it may append.
-  } else if (request.prev_log_id->index <= compacted_index()) {
+  } else if (*request.prev_log_id == purged_) {
+    // The purged prefix ends in the previous entry. Entries after it may append.
+  } else if (request.prev_log_id->index <= purged_.index) {
     step.response.success = false;
     step.response.compacted = true;
     step.response.hint_next = first_available_index();
@@ -576,21 +553,13 @@ AppendStep Engine::on_append(const AppendEntriesRequest& request) {
     std::vector<LogEntry> tail(request.entries.begin() + static_cast<std::ptrdiff_t>(mismatch),
                                request.entries.end());
     if (!tail.empty()) {
-      std::optional<Membership> appended_membership;
-      for (const LogEntry& item : tail) {
-        if (item.kind != EntryKind::Membership) {
-          continue;
-        }
-        if (auto decoded = Membership::decode(item.data)) {
-          appended_membership = std::move(*decoded);
-        }
-      }
       log_.insert(log_.end(), tail.begin(), tail.end());
       last_index_ = log_.back().id.index;
-      step.step.commands.push_back(append_command(std::move(tail)));
-      if (appended_membership) {
-        adopt_membership(step.step, std::move(*appended_membership));
+      for (const LogEntry& item : tail) {
+        index_membership(item);
       }
+      step.step.commands.push_back(append_command(std::move(tail)));
+      adopt_membership(step.step, membership_from_log());
     }
   }
 
@@ -602,17 +571,23 @@ AppendStep Engine::on_append(const AppendEntriesRequest& request) {
   step.response.success = true;
 
   const LogIndex consistent = std::min(step.response.match_index, last_index_);
+  verified_ = std::max(verified_, consistent);
   if (request.leader_commit > commit_index_) {
     const LogIndex next_commit = std::min(request.leader_commit, consistent);
     if (next_commit > commit_index_) {
       commit_index_ = next_commit;
       enqueue_applies(step.step);
-      if (!leading_) {
-        maybe_auto_snapshot(step.step);
-      }
     }
   }
   step.response.responder_vote = vote_;
+  if (deferred_) {
+    if (!request.entries.empty() && request.entries.back().id.index > durable_) {
+      step.deferred = true;
+      pending_ack_ = PendingAck{request.vote.leader.node, request.entries.back().id.index, step.response};
+    } else {
+      step.response.match_index = std::min(verified_, durable_);
+    }
+  }
   return step;
 }
 
@@ -631,25 +606,30 @@ StepResult Engine::on_append_response(NodeId from, const AppendEntriesResponse& 
     return out;
   }
   Progress& progress = found->second;
+  if (response.rejected_by_vote) {
+    return out;
+  }
+  // A log conflict still recognizes this leader, so it counts for check-quorum.
+  progress.last_ack_tick = now_;
   if (response.success) {
     if (response.match_index > progress.match_index) {
       progress.match_index = response.match_index;
-      progress.next_index = response.match_index + 1;
+      // The follower reports only what is on its disk, which can be behind the probe.
+      progress.next_index = std::max(progress.next_index, response.match_index + 1);
     }
-    progress.last_ack_tick = now_;
+    if (progress.inflight != 0 && response.match_index >= progress.inflight) {
+      progress.inflight = 0;
+    }
     note_read_lease(progress, response.sent_tick, response.voter_timeout_min);
     const LogIndex before = commit_index_;
     advance_commit(out);
     note_read_ack(out, from, response.heartbeat_seq);
     if (commit_index_ > before) {
       replicate_all(out);
-    } else if (progress.next_index <= last_index_) {
+    } else if (progress.next_index <= last_index_ && !batch_in_flight(progress)) {
       send_append(out, from);
     }
     drive_transfer(out);
-    return out;
-  }
-  if (response.rejected_by_vote) {
     return out;
   }
   // The follower already compacted this probe. Move forward to the hinted
@@ -661,6 +641,7 @@ StepResult Engine::on_append_response(NodeId from, const AppendEntriesResponse& 
     if (progress.next_index < progress.match_index + 1) {
       progress.next_index = progress.match_index + 1;
     }
+    progress.inflight = 0;
     send_append(out, from);
     return out;
   }
@@ -677,6 +658,7 @@ StepResult Engine::on_append_response(NodeId from, const AppendEntriesResponse& 
       hint = 1;
     }
     progress.next_index = hint;
+    progress.inflight = 0;
     send_append(out, from);
   }
   return out;
@@ -776,7 +758,20 @@ std::optional<LogId> Engine::last_log_id() const {
   if (!log_.empty()) {
     return log_.back().id;
   }
-  if (snapshot_) {
+  if (purged_.index != 0) {
+    return purged_;
+  }
+  return std::nullopt;
+}
+
+std::optional<LogId> Engine::log_id(LogIndex index) const {
+  if (const LogEntry* entry = find(index)) {
+    return entry->id;
+  }
+  if (index != 0 && index == purged_.index) {
+    return purged_;
+  }
+  if (snapshot_ && index == snapshot_->meta.last_included.index) {
     return snapshot_->meta.last_included;
   }
   return std::nullopt;
@@ -889,6 +884,9 @@ bool Engine::update_vote(StepResult& out, const Vote& incoming) {
     return true;
   }
 
+  if (incoming.leader != vote_.leader) {
+    forget_acks();
+  }
   vote_ = incoming;
   out.commands.push_back(save_vote_command(vote_));
   if (vote_.committed && vote_.leader.node == id_) {
@@ -926,6 +924,8 @@ void Engine::become_leader(StepResult& out) {
   // The blank entry is this term's commit anchor. Entries from earlier
   // leaders commit only once this entry (or a later one of ours) is on a
   // commit quorum. That is the Raft rule OpenRaft keeps.
+  uncommitted_bytes_ = payload_bytes(commit_index_, last_index_);
+  term_start_ = last_index_ + 1;
   append_local(out, EntryKind::Blank, {});
   for (NodeId peer : peers()) {
     Progress progress;
@@ -955,16 +955,8 @@ bool Engine::current_term_committed() const {
   if (!leading_ || commit_index_ == 0) {
     return false;
   }
-  if (const LogEntry* entry = find(commit_index_)) {
-    return entry->id.term == vote_.leader.term && entry->id.node == id_;
-  }
-  // The committed prefix was compacted. A snapshot last included by this
-  // leader in this term is enough; an older image is not.
-  if (snapshot_ && snapshot_->meta.last_included.index >= commit_index_) {
-    const LogId& included = snapshot_->meta.last_included;
-    return included.term == vote_.leader.term && included.node == id_;
-  }
-  return false;
+  const std::optional<LogId> committed = log_id(commit_index_);
+  return committed && committed->term == vote_.leader.term && committed->node == id_;
 }
 
 bool Engine::acks_commit_quorum(const std::set<NodeId>& acks) const {
@@ -1133,20 +1125,20 @@ void Engine::append_local(StepResult& out, EntryKind kind, std::string data) {
   entry.data = std::move(data);
   log_.push_back(entry);
   last_index_ = entry.id.index;
+  uncommitted_bytes_ += entry.data.size();
+  index_membership(entry);
   const bool membership_entry = entry.kind == EntryKind::Membership;
   std::vector<LogEntry> batch;
   batch.push_back(std::move(entry));
   out.commands.push_back(append_command(std::move(batch)));
   if (membership_entry) {
-    if (auto decoded = Membership::decode(log_.back().data)) {
-      adopt_membership(out, std::move(*decoded));
-    }
+    adopt_membership(out, membership_from_log());
   }
   advance_commit(out);
 }
 
 void Engine::truncate_from(StepResult& out, LogIndex index) {
-  if (index == 0 || index > last_index_ || index <= commit_index_ || index <= compacted_index()) {
+  if (index == 0 || index > last_index_ || index <= commit_index_ || index <= purged_.index) {
     return;
   }
   if (log_.empty() || index < log_.front().id.index) {
@@ -1157,7 +1149,8 @@ void Engine::truncate_from(StepResult& out, LogIndex index) {
   } else {
     log_.resize(static_cast<std::size_t>(index - log_.front().id.index));
   }
-  last_index_ = log_.empty() ? compacted_index() : log_.back().id.index;
+  last_index_ = log_.empty() ? purged_.index : log_.back().id.index;
+  memberships_.erase(memberships_.lower_bound(index), memberships_.end());
   Membership next = membership_from_log();
   if (next != membership_) {
     membership_ = std::move(next);
@@ -1168,7 +1161,56 @@ void Engine::truncate_from(StepResult& out, LogIndex index) {
       sync_progress();
     }
   }
+  emit_truncate(out, index);
+}
+
+void Engine::emit_truncate(StepResult& out, LogIndex index) {
+  ++log_epoch_;
+  durable_ = std::min(durable_, index - 1);
+  verified_ = std::min(verified_, index - 1);
+  if (pending_ack_ && pending_ack_->needed >= index) {
+    pending_ack_.reset();
+  }
   out.commands.push_back(truncate_command(index));
+}
+
+void Engine::emit_reset(StepResult& out, const LogId& prev) {
+  ++log_epoch_;
+  durable_ = prev.index;
+  pending_ack_.reset();
+  Command command;
+  command.kind = CommandKind::ResetLog;
+  command.id = prev;
+  out.commands.push_back(std::move(command));
+}
+
+void Engine::forget_acks() {
+  verified_ = 0;
+  pending_ack_.reset();
+}
+
+StepResult Engine::on_durable(std::uint64_t epoch, LogIndex index) {
+  StepResult out;
+  index = std::min(index, last_index_);
+  if (!initialized_ || epoch != log_epoch_ || index <= durable_) {
+    return out;
+  }
+  durable_ = index;
+  if (leading_) {
+    const LogIndex before = commit_index_;
+    advance_commit(out);
+    if (commit_index_ > before) {
+      replicate_all(out);
+      drive_transfer(out);
+    }
+  } else if (pending_ack_ && pending_ack_->needed <= durable_) {
+    AppendEntriesResponse& response = pending_ack_->response;
+    response.match_index = std::min(verified_, durable_);
+    response.responder_vote = vote_;
+    out.outbound.push_back({pending_ack_->to, response});
+    pending_ack_.reset();
+  }
+  return out;
 }
 
 bool Engine::has_quorum(const std::set<NodeId>& grants) const {
@@ -1190,7 +1232,7 @@ std::optional<LogIndex> Engine::quorum_match_index() const {
     matched.reserve(config.size());
     for (NodeId voter : config) {
       if (voter == id_) {
-        matched.push_back(last_index_);
+        matched.push_back(durable_index());
       } else {
         const auto found = progress_.find(voter);
         matched.push_back(found == progress_.end() ? 0 : found->second.match_index);
@@ -1226,10 +1268,10 @@ void Engine::advance_commit(StepResult& out) {
   for (LogIndex index = quorum_index; index > commit_index_; --index) {
     const LogEntry* entry = find(index);
     if (entry != nullptr && entry->id.term == vote_.leader.term && entry->id.node == id_) {
+      uncommitted_bytes_ -= payload_bytes(commit_index_, index);
       commit_index_ = index;
       enqueue_applies(out);
       continue_membership(out);
-      maybe_auto_snapshot(out);
       assign_read_anchors();
       serve_reads(out);
       return;
@@ -1250,6 +1292,35 @@ void Engine::replicate_all(StepResult& out) {
   for (NodeId peer : peers()) {
     send_append(out, peer);
   }
+}
+
+void Engine::replicate_new(StepResult& out) {
+  if (!leading_) {
+    return;
+  }
+  for (NodeId peer : peers()) {
+    const auto found = progress_.find(peer);
+    if (found != progress_.end() && !batch_in_flight(found->second)) {
+      send_append(out, peer);
+    }
+  }
+}
+
+// A batch unanswered for one heartbeat interval counts as lost and is resent.
+bool Engine::batch_in_flight(const Progress& progress) const {
+  return progress.inflight != 0 &&
+         now_ - progress.inflight_tick <= static_cast<std::uint64_t>(config_.heartbeat_interval);
+}
+
+bool Engine::check_quorum() const {
+  const auto window = static_cast<std::uint64_t>(config_.election_timeout_min);
+  return membership_.is_commit_quorum([&](NodeId voter) {
+    if (voter == id_) {
+      return true;
+    }
+    const auto found = progress_.find(voter);
+    return found != progress_.end() && now_ - found->second.last_ack_tick <= window;
+  });
 }
 
 void Engine::send_append(StepResult& out, NodeId to) {
@@ -1278,20 +1349,21 @@ void Engine::send_append(StepResult& out, NodeId to) {
   request.sent_tick = now_;
   const LogIndex next = progress.next_index;
   if (next > 1) {
-    if (const LogEntry* prev = find(next - 1)) {
-      request.prev_log_id = prev->id;
-    } else if (snapshot_ && next - 1 == snapshot_->meta.last_included.index) {
-      request.prev_log_id = snapshot_->meta.last_included;
-    }
+    request.prev_log_id = log_id(next - 1);
   }
-  std::size_t sent = 0;
-  for (LogIndex index = next; index <= last_index_ && sent < config_.max_append_entries; ++index) {
-    const LogEntry* entry = find(index);
-    if (entry == nullptr) {
-      break;
+  if (!batch_in_flight(progress)) {
+    std::size_t bytes = 0;
+    for (LogIndex index = next; index <= last_index_; ++index) {
+      const LogEntry* entry = find(index);
+      if (entry == nullptr ||
+          (!request.entries.empty() && bytes + entry->data.size() > config_.max_append_bytes)) {
+        break;
+      }
+      bytes += entry->data.size();
+      request.entries.push_back(*entry);
     }
-    request.entries.push_back(*entry);
-    ++sent;
+    progress.inflight = request.entries.empty() ? 0 : request.entries.back().id.index;
+    progress.inflight_tick = now_;
   }
   Outbound message;
   message.to = to;
@@ -1393,14 +1465,8 @@ void Engine::adopt_membership(StepResult& out, Membership next) {
 }
 
 Membership Engine::infer_base(const Membership& stored) const {
-  for (const LogEntry& entry : log_) {
-    if (entry.kind != EntryKind::Membership) {
-      continue;
-    }
-    const std::optional<Membership> decoded = Membership::decode(entry.data);
-    if (!decoded) {
-      return stored;
-    }
+  if (!memberships_.empty()) {
+    const Membership* decoded = &memberships_.begin()->second;
     // The entry records the learner set from before it was appended. A
     // version-1 joint entry has no learners, so the old voter config is enough.
     if (decoded->is_joint() && decoded->configs().size() == 2) {
@@ -1421,16 +1487,16 @@ Membership Engine::infer_base(const Membership& stored) const {
 }
 
 Membership Engine::membership_from_log() const {
-  Membership current = base_membership_;
-  for (const LogEntry& entry : log_) {
-    if (entry.kind != EntryKind::Membership) {
-      continue;
-    }
-    if (std::optional<Membership> decoded = Membership::decode(entry.data)) {
-      current = std::move(*decoded);
-    }
+  return memberships_.empty() ? base_membership_ : memberships_.rbegin()->second;
+}
+
+void Engine::index_membership(const LogEntry& entry) {
+  if (entry.kind != EntryKind::Membership) {
+    return;
   }
-  return current;
+  if (std::optional<Membership> decoded = Membership::decode(entry.data)) {
+    memberships_[entry.id.index] = std::move(*decoded);
+  }
 }
 
 void Engine::sync_progress() {
@@ -1465,15 +1531,9 @@ void Engine::continue_membership(StepResult& out) {
     return;
   }
   RaiseFlag guard(continuing_);
-  const LogEntry* latest = nullptr;
-  for (const LogEntry& entry : log_) {
-    if (entry.kind == EntryKind::Membership) {
-      latest = &entry;
-    }
-  }
   const Membership* joint = nullptr;
-  std::optional<Membership> decoded;
-  if (latest == nullptr) {
+  Membership latest;
+  if (memberships_.empty()) {
     // A committed joint can live only in the snapshot after the entry was purged.
     if (!snapshot_ || !snapshot_->meta.membership.is_joint() ||
         snapshot_->meta.membership.configs().size() != 2) {
@@ -1481,25 +1541,23 @@ void Engine::continue_membership(StepResult& out) {
     }
     joint = &snapshot_->meta.membership;
   } else {
-    if (latest->id.index > commit_index_) {
+    if (memberships_.rbegin()->first > commit_index_) {
       return;
     }
-    decoded = Membership::decode(latest->data);
-    if (!decoded) {
-      return;
-    }
-    if (!decoded->is_joint()) {
-      if (!decoded->contains(id_)) {
+    // A copy: append_local below adds to the index.
+    latest = memberships_.rbegin()->second;
+    if (!latest.is_joint()) {
+      if (!latest.contains(id_)) {
         step_down(out);
         campaign_.reset();
         pre_campaign_.reset();
       }
       return;
     }
-    if (decoded->configs().size() != 2) {
+    if (latest.configs().size() != 2) {
       return;
     }
-    joint = &*decoded;
+    joint = &latest;
   }
   // The uniform target becomes effective when it is appended. It commits
   // under that new config, which no longer requires the old voters. Learners
@@ -1521,179 +1579,125 @@ void Engine::establish_leader(StepResult& out) {
 }
 
 void Engine::enqueue_applies(StepResult& out) {
-  while (last_applied_ < commit_index_) {
-    ++last_applied_;
-    const LogEntry* entry = find(last_applied_);
+  if (!manual_apply_) {
+    apply_next(out, SIZE_MAX);
+  }
+}
+
+void Engine::apply_next(StepResult& out, std::size_t max) {
+  for (; max > 0 && last_applied_ < commit_index_; --max) {
+    const LogEntry* entry = find(last_applied_ + 1);
     if (entry == nullptr) {
-      --last_applied_;
       break;
     }
+    ++last_applied_;
     out.commands.push_back(apply_command(*entry));
   }
 }
 
-Membership Engine::membership_at(LogIndex index) const {
-  Membership current = base_membership_;
-  for (const LogEntry& entry : log_) {
-    if (entry.id.index > index) {
-      break;
-    }
-    if (entry.kind != EntryKind::Membership) {
-      continue;
-    }
-    if (std::optional<Membership> decoded = Membership::decode(entry.data)) {
-      current = std::move(*decoded);
-    }
-  }
-  return current;
-}
-
-void Engine::maybe_auto_snapshot(StepResult& out) {
-  if (!initialized_ || config_.snapshot_threshold == 0) {
-    return;
-  }
-  if (snapshot_ && !snapshot_data_ready_) {
-    return;
-  }
-  const LogIndex base = compacted_index();
-  if (last_applied_ <= base || last_applied_ - base < config_.snapshot_threshold) {
-    return;
-  }
-  start_snapshot(out);
-}
-
-void Engine::start_snapshot(StepResult& out) {
-  if (!initialized_ || last_applied_ == 0) {
-    return;
-  }
-  if (snapshot_ && !snapshot_data_ready_) {
-    return;
-  }
-  if (compacted_index() >= last_applied_) {
-    return;
-  }
-  const LogEntry* included = find(last_applied_);
-  if (included == nullptr) {
-    return;
-  }
-  SnapshotMeta meta;
-  meta.last_included = included->id;
-  meta.membership = membership_at(included->id.index);
-  meta.snapshot_id = snapshot_id_from(included->id);
-  const LogIndex covered = meta.last_included.index;
-
-  std::vector<LogEntry> kept;
-  kept.reserve(log_.size());
-  for (const LogEntry& entry : log_) {
-    if (entry.id.index > covered) {
-      kept.push_back(entry);
-    }
-  }
-  base_membership_ = meta.membership;
-  Snapshot image;
-  image.meta = std::move(meta);
-  snapshot_ = std::move(image);
-  snapshot_data_ready_ = false;
-  log_ = std::move(kept);
-  last_index_ = log_.empty() ? covered : log_.back().id.index;
-
-  const Membership effective = membership_from_log();
-  if (effective != membership_) {
-    membership_ = effective;
-    out.commands.push_back(save_membership_command(membership_));
-    if (leading_) {
-      sync_progress();
-    }
-  }
-  out.commands.push_back(save_snapshot_command(*snapshot_, true));
-  out.commands.push_back(purge_command(covered));
-}
-
-SnapshotBuild Engine::begin_snapshot() {
-  SnapshotBuild built;
-  start_snapshot(built.step);
-  for (const Command& command : built.step.commands) {
-    if (command.kind == CommandKind::SaveSnapshot) {
-      built.started = true;
-      break;
-    }
-  }
-  return built;
-}
-
-void Engine::store_snapshot_bytes(std::string data) {
-  if (!snapshot_) {
-    return;
-  }
-  snapshot_->data = std::move(data);
-  snapshot_data_ready_ = true;
-}
-
-StepResult Engine::replicate_now() {
+StepResult Engine::take_applies(std::size_t max) {
   StepResult out;
-  replicate_all(out);
+  apply_next(out, max);
+  serve_reads(out);
   return out;
 }
 
-void Engine::install_snapshot(StepResult& out, Snapshot snapshot) {
+bool Engine::ready() const {
+  return leading_ && role_ == Role::Leader && commit_index_ >= term_start_ && last_applied_ >= term_start_;
+}
+
+std::size_t Engine::payload_bytes(LogIndex after, LogIndex upto) const {
+  std::size_t bytes = 0;
+  for (LogIndex index = after + 1; index <= upto; ++index) {
+    if (const LogEntry* entry = find(index)) {
+      bytes += entry->data.size();
+    }
+  }
+  return bytes;
+}
+
+Membership Engine::membership_at(LogIndex index) const {
+  const auto next = memberships_.upper_bound(index);
+  return next == memberships_.begin() ? base_membership_ : std::prev(next)->second;
+}
+
+void Engine::compact(StepResult& out) {
+  if (!snapshot_) {
+    return;
+  }
+  LogIndex upto = snapshot_->meta.last_included.index;
+  std::size_t kept = 0;
+  while (upto > purged_.index) {
+    const LogEntry* entry = find(upto);
+    if (entry == nullptr) {
+      return;
+    }
+    kept += entry->data.size() + kEntryOverhead;
+    if (kept > config_.log_retain_bytes) {
+      break;
+    }
+    --upto;
+  }
+  if (upto <= purged_.index) {
+    return;
+  }
+  purged_ = find(upto)->id;
+  while (!log_.empty() && log_.front().id.index <= upto) {
+    log_.pop_front();
+  }
+  out.commands.push_back(purge_command(upto));
+}
+
+StepResult Engine::on_local_snapshot(SnapshotInfo snapshot) {
+  StepResult out;
   const LogIndex covered = snapshot.meta.last_included.index;
-  const LogId covered_id = snapshot.meta.last_included;
-  bool keep_suffix = false;
-  if (const LogEntry* local = find(covered)) {
-    keep_suffix = local->id == covered_id;
+  if (!initialized_ || covered <= compacted_index() || covered > commit_index_) {
+    return out;
   }
-  std::vector<LogEntry> kept;
-  if (keep_suffix) {
-    for (const LogEntry& entry : log_) {
-      if (entry.id.index > covered) {
-        kept.push_back(entry);
-      }
-    }
-    if (!kept.empty() && kept.front().id.index != covered + 1) {
-      kept.clear();
-      keep_suffix = false;
-    }
-    for (std::size_t i = 1; i < kept.size(); ++i) {
-      if (kept[i].id.index != kept[i - 1].id.index + 1) {
-        kept.clear();
-        keep_suffix = false;
-        break;
-      }
-    }
-  }
+  base_membership_ = snapshot.meta.membership;
+  memberships_.erase(memberships_.begin(), memberships_.upper_bound(covered));
+  snapshot_ = std::move(snapshot);
+  compact(out);
+  return out;
+}
+
+void Engine::install_snapshot(StepResult& out, SnapshotInfo snapshot) {
+  const LogId covered = snapshot.meta.last_included;
+  const LogEntry* local = find(covered.index);
+  const bool keep_suffix = purged_ == covered || (local != nullptr && local->id == covered);
   const Membership previous = membership_;
-  log_ = std::move(kept);
+  if (!keep_suffix) {
+    log_.clear();
+    purged_ = covered;
+    emit_reset(out, covered);
+    last_index_ = covered.index;
+    commit_index_ = covered.index;
+  }
   base_membership_ = snapshot.meta.membership;
   snapshot_ = std::move(snapshot);
-  snapshot_data_ready_ = true;
-  incoming_.reset();
-  last_index_ = log_.empty() ? covered : log_.back().id.index;
-  if (!keep_suffix || commit_index_ < covered) {
-    commit_index_ = covered;
+  memberships_.clear();
+  for (const LogEntry& entry : log_) {
+    if (entry.id.index > covered.index) {
+      index_membership(entry);
+    }
   }
-  if (commit_index_ > last_index_) {
-    commit_index_ = last_index_;
-  }
-  last_applied_ = covered;
+  commit_index_ = std::max(commit_index_, covered.index);
+  // The snapshot itself is durable, so nothing below it waits for the log.
+  durable_ = std::max(durable_, covered.index);
+  verified_ = std::max(verified_, covered.index);
+  last_applied_ = covered.index;
   membership_ = membership_from_log();
-  out.commands.push_back(save_snapshot_command(*snapshot_, false));
-  if (!keep_suffix) {
-    // Truncate first so a crash cannot purge the mismatched boundary and then
-    // treat the divergent suffix as a consistent continuation.
-    out.commands.push_back(truncate_command(covered + 1));
-  }
-  out.commands.push_back(purge_command(covered));
   if (membership_ != previous) {
     out.commands.push_back(save_membership_command(membership_));
     if (leading_) {
       sync_progress();
     }
   }
+  compact(out);
   enqueue_applies(out);
 }
 
 InstallStep Engine::on_install(const InstallSnapshotRequest& request) {
-  const auto kMaxIncoming = static_cast<std::size_t>(kMaxSnapshotDataBytes);
   InstallStep step;
   step.response.request_vote = request.vote;
   step.response.responder_vote = vote_;
@@ -1713,59 +1717,73 @@ InstallStep Engine::on_install(const InstallSnapshotRequest& request) {
   if (!leading_) {
     note_leader_contact();
   }
+  step.response.responder_vote = vote_;
+  if (installing_snapshot_) {
+    step.deferred = true;
+    return step;
+  }
   const LogIndex incoming_index = request.meta.last_included.index;
   if (request.meta.snapshot_id.empty() || request.meta.membership.empty() || incoming_index == 0 ||
       incoming_index <= last_applied_ || incoming_index <= compacted_index()) {
     step.response.stale = true;
-    step.response.follower_index = last_applied_;
-    step.response.responder_vote = vote_;
     return step;
   }
-  if (request.offset > kMaxIncoming ||
-      request.data.size() > kMaxIncoming - static_cast<std::size_t>(request.offset)) {
+  const bool same = incoming_ && incoming_->meta == request.meta && incoming_->sender == request.vote;
+  if (!same && request.offset == 0) {
+    incoming_ = IncomingSnapshot{request.meta, request.vote, 0};
+  } else if (!same) {
     incoming_.reset();
-    step.response.responder_vote = vote_;
     return step;
   }
-  if (request.offset == 0) {
-    incoming_ = IncomingSnapshot{};
-    incoming_->meta = request.meta;
-  }
-  const bool same = incoming_ && incoming_->meta == request.meta;
-  if (!same || request.offset != incoming_->data.size()) {
-    if (same && request.offset < incoming_->data.size() &&
-        request.offset + request.data.size() <= incoming_->data.size() &&
-        incoming_->data.compare(static_cast<std::size_t>(request.offset), request.data.size(),
-                                request.data) == 0) {
+  if (request.offset != incoming_->received) {
+    // A chunk already stored, resent: tell the leader where this copy is.
+    if (request.offset + request.data.size() <= incoming_->received) {
       step.response.success = true;
-      step.response.received = incoming_->data.size();
-      step.response.follower_index = last_applied_;
-      step.response.responder_vote = vote_;
-      return step;
+      step.response.received = incoming_->received;
+    } else {
+      incoming_.reset();
     }
-    incoming_.reset();
-    step.response.responder_vote = vote_;
     return step;
   }
-  incoming_->data.append(request.data);
-  if (!request.done) {
-    step.response.success = true;
-    step.response.received = incoming_->data.size();
-    step.response.follower_index = last_applied_;
-    step.response.responder_vote = vote_;
-    return step;
-  }
-  Snapshot image;
-  image.meta = incoming_->meta;
-  image.data = std::move(incoming_->data);
-  incoming_.reset();
-  install_snapshot(step.step, std::move(image));
+  Command chunk;
+  chunk.kind = CommandKind::WriteChunk;
+  chunk.offset = request.offset;
+  chunk.data = request.data;
+  step.step.commands.push_back(std::move(chunk));
+  incoming_->received += request.data.size();
   step.response.success = true;
-  step.response.installed = true;
-  step.response.received = snapshot_ ? snapshot_->data.size() : 0;
-  step.response.follower_index = last_applied_;
-  step.response.responder_vote = vote_;
+  step.response.received = incoming_->received;
+  if (!request.done) {
+    return step;
+  }
+  installing_snapshot_ = SnapshotInfo{incoming_->meta, incoming_->received};
+  incoming_.reset();
+  pending_install_ = {request.vote.leader.node, step.response};
+  step.deferred = true;
+  Command adopt;
+  adopt.kind = CommandKind::AdoptSnapshot;
+  adopt.snapshot = *installing_snapshot_;
+  step.step.commands.push_back(std::move(adopt));
   return step;
+}
+
+StepResult Engine::on_install_adopted(bool ok) {
+  StepResult out;
+  if (!installing_snapshot_) {
+    return out;
+  }
+  SnapshotInfo snapshot = std::move(*installing_snapshot_);
+  installing_snapshot_.reset();
+  InstallSnapshotResponse response = std::move(pending_install_.response);
+  response.success = ok;
+  response.installed = ok;
+  if (ok) {
+    install_snapshot(out, std::move(snapshot));
+  }
+  response.follower_index = last_applied_;
+  response.responder_vote = vote_;
+  out.outbound.push_back({pending_install_.leader, std::move(response)});
+  return out;
 }
 
 StepResult Engine::on_install_response(NodeId from, const InstallSnapshotResponse& response) {
@@ -1788,7 +1806,9 @@ StepResult Engine::on_install_response(NodeId from, const InstallSnapshotRespons
   if (!snapshot_ || response.snapshot_id != snapshot_->meta.snapshot_id) {
     return out;
   }
+  progress.last_ack_tick = now_;
   if (response.installed || response.stale) {
+    progress.inflight = 0;
     // Trust the follower's applied index. The leader may have compacted
     // further while this reply was in flight; using the local snapshot index
     // would skip a prefix the follower has not installed.
@@ -1801,7 +1821,6 @@ StepResult Engine::on_install_response(NodeId from, const InstallSnapshotRespons
     }
     progress.next_index = progress.match_index + 1;
     progress.snapshot_offset = 0;
-    progress.last_ack_tick = now_;
     note_read_lease(progress, response.sent_tick, response.voter_timeout_min);
     const LogIndex before = commit_index_;
     advance_commit(out);
@@ -1814,18 +1833,22 @@ StepResult Engine::on_install_response(NodeId from, const InstallSnapshotRespons
     return out;
   }
   if (response.success) {
-    progress.snapshot_offset = response.received;
-    progress.last_ack_tick = now_;
     note_read_lease(progress, response.sent_tick, response.voter_timeout_min);
-    send_append(out, from);
+    // A reply to a resent chunk must not start a second stream of chunks.
+    if (response.received > progress.snapshot_offset) {
+      progress.snapshot_offset = response.received;
+      progress.inflight = 0;
+      send_append(out, from);
+    }
     return out;
   }
   progress.snapshot_offset = 0;
+  progress.inflight = 0;
   return out;
 }
 
 void Engine::send_snapshot(StepResult& out, NodeId to) {
-  if (!snapshot_ || !snapshot_data_ready_) {
+  if (!snapshot_) {
     return;
   }
   auto found = progress_.find(to);
@@ -1836,13 +1859,18 @@ void Engine::send_snapshot(StepResult& out, NodeId to) {
   if (progress.snapshot_id != snapshot_->meta.snapshot_id) {
     progress.snapshot_id = snapshot_->meta.snapshot_id;
     progress.snapshot_offset = 0;
+    progress.inflight = 0;
   }
-  if (progress.snapshot_offset > snapshot_->data.size()) {
+  if (batch_in_flight(progress)) {
+    return;
+  }
+  progress.inflight = snapshot_->meta.last_included.index;
+  progress.inflight_tick = now_;
+  if (progress.snapshot_offset > snapshot_->size) {
     progress.snapshot_offset = 0;
   }
-  const auto offset = static_cast<std::size_t>(progress.snapshot_offset);
-  const std::size_t remain = snapshot_->data.size() - offset;
-  std::size_t chunk = config_.max_snapshot_chunk;
+  const std::uint64_t remain = snapshot_->size - progress.snapshot_offset;
+  std::uint64_t chunk = config_.max_snapshot_chunk;
   if (chunk == 0 || chunk > remain) {
     chunk = remain;
   }
@@ -1850,8 +1878,8 @@ void Engine::send_snapshot(StepResult& out, NodeId to) {
   request.vote = vote_;
   request.meta = snapshot_->meta;
   request.offset = progress.snapshot_offset;
-  request.data = snapshot_->data.substr(offset, chunk);
-  request.done = progress.snapshot_offset + static_cast<std::uint64_t>(chunk) == snapshot_->data.size();
+  request.length = static_cast<std::uint32_t>(chunk);
+  request.done = progress.snapshot_offset + chunk == snapshot_->size;
   request.sent_tick = now_;
   Outbound message;
   message.to = to;

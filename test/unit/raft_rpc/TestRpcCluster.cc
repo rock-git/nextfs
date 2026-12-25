@@ -1,6 +1,7 @@
 #include "raft/Raft.h"
 #include "raft/rpc/Transport.h"
 #include "raft/rpc/Wire.h"
+#include "test/unit/raft/Cluster.h"
 
 #include <gtest/gtest.h>
 
@@ -18,6 +19,8 @@ Config cluster_config(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
+  config.max_snapshot_chunk = 16;
   return config;
 }
 
@@ -175,6 +178,26 @@ class RpcCluster {
   }
 
   RpcReplica& replica(NodeId id) { return *replicas_.at(id); }
+  const MemoryStateMachine& machine(NodeId id) const { return *machines_.at(id); }
+
+  // A node that is not in the membership yet, ready to be added as a learner.
+  void add_node(NodeId id) {
+    stores_.emplace(id, std::make_shared<MemoryLogStorage>());
+    machines_.emplace(id, std::make_shared<MemoryStateMachine>());
+    replicas_.emplace(id, std::make_unique<RpcReplica>(id, cluster_config(40), stores_.at(id),
+                                                       machines_.at(id), local_network()));
+    ASSERT_TRUE(replicas_.at(id)->start().hasValue());
+    const std::vector<NodeId> voters = ids_;
+    ids_.push_back(id);
+    std::map<NodeId, net::Address> peers;
+    for (NodeId peer : ids_) {
+      peers.emplace(peer, replicas_.at(peer)->address());
+    }
+    for (NodeId peer : ids_) {
+      replicas_.at(peer)->set_peers(peers);
+    }
+    ASSERT_TRUE(replicas_.at(id)->initialize(Membership{voters}).ok());
+  }
 
   std::vector<NodeId> leaders() const {
     std::vector<NodeId> found;
@@ -241,6 +264,24 @@ TEST(RaftRpcCluster, ElectsLeaderAndReplicates) {
     EXPECT_GE(cluster.replica(id).node().commit_index(), *written);
     EXPECT_GE(cluster.replica(id).node().last_applied(), *written);
   }
+}
+
+TEST(RaftRpcCluster, SendsASnapshotInChunksReadFromTheFile) {
+  RpcCluster cluster({1, 2, 3});
+  ASSERT_TRUE(cluster.until([&] { return cluster.leaders().size() == 1; }, 80));
+  const NodeId leader = cluster.leaders().front();
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(leader); }, 40));
+  for (int i = 0; i < 20; ++i) {
+    ASSERT_TRUE(cluster.replica(leader).node().write("row" + std::to_string(i)).ok());
+  }
+  ASSERT_TRUE(cluster.until([&] { return cluster.applied_on_all("row19"); }, 40));
+  ASSERT_TRUE(test::take_snapshot(cluster.replica(leader).node(), cluster.machine(leader)).ok());
+
+  cluster.add_node(4);
+  ASSERT_TRUE(cluster.replica(leader).node().add_learner(4).ok());
+  ASSERT_TRUE(cluster.until([&] { return cluster.applied_on_all("row19"); }, 400));
+  EXPECT_TRUE(cluster.replica(4).node().snapshot_meta().has_value());
+  EXPECT_EQ(cluster.machine(4).data(), cluster.machine(leader).data());
 }
 
 }  // namespace

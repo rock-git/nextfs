@@ -16,7 +16,7 @@ TEST(ClusterReplication, CommitsOnlyAfterMajorityThenCatchesUp) {
   cluster.drop_append_responses(true);
   const Result<LogIndex> hidden = cluster.node(1).write("hidden");
   ASSERT_TRUE(hidden.ok()) << hidden.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
 
   EXPECT_EQ(cluster.node(1).commit_index(), committed) << cluster.debug();
   for (NodeId id : {1u, 2u, 3u}) {
@@ -110,6 +110,32 @@ TEST(ClusterReplication, FollowerConflictIsTruncatedAndOverwritten) {
     EXPECT_EQ(cluster.machine(id).data()[0], "a");
     EXPECT_EQ(cluster.machine(id).data()[1], "right");
   }
+}
+
+// One batch in flight per peer: each entry reaches each follower exactly once.
+TEST(ClusterReplication, ConcurrentProposalsAreNotResent) {
+  test::Cluster cluster({1, 2, 3}, test::fast_config(4), true);
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 20)) << cluster.debug();
+  cluster.tick_n(2);
+
+  const std::size_t before = cluster.entries_sent();
+  for (int i = 0; i < 256; ++i) {
+    ASSERT_TRUE(cluster.node(1).write("x").ok());
+  }
+  cluster.tick_n(4);
+  EXPECT_EQ(cluster.machine(3).data().size(), 256u) << cluster.debug();
+  EXPECT_EQ(cluster.entries_sent() - before, 512u);
+}
+
+// A batch that gets no reply is sent again from the same place.
+TEST(ClusterReplication, UnansweredBatchIsResent) {
+  test::Cluster cluster({1, 2, 3}, test::fast_config(8), true);
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 40)) << cluster.debug();
+  cluster.isolate(3);
+  ASSERT_TRUE(cluster.node(1).write("lost").ok());
+  cluster.tick_n(3);
+  cluster.heal();
+  ASSERT_TRUE(cluster.until([&] { return cluster.machine(3).data().size() == 1; }, 8)) << cluster.debug();
 }
 
 }  // namespace

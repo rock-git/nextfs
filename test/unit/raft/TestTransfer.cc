@@ -24,6 +24,7 @@ Config pinned(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
   return config;
 }
 
@@ -195,14 +196,15 @@ TEST(LeaderTransfer, FailsWhenTheTargetCannotBeReachedAndDoesNotPickAnother) {
       [&] {
         for (NodeId id : cluster.leaders()) {
           if (id != leader) {
-            return true;
+            return cluster.node(leader).role() != Role::Leader;
           }
         }
         return false;
       },
       40))
       << cluster.debug();
-  EXPECT_EQ(cluster.node(leader).role(), Role::Leader);
+  // Cut off from its quorum, the old leader has stepped down on its own.
+  EXPECT_NE(cluster.node(leader).role(), Role::Leader);
   EXPECT_EQ(cluster.node(leader).poll_leader_transfer().error(), Error::TransferFailed);
 
   cluster.heal();
@@ -231,7 +233,9 @@ TEST(EngineTransfer, JointElectionNeedsEveryConfig) {
     followers.emplace(id, Engine(id, pinned(8)));
     followers.at(id).recover(joint, Vote{}, {});
   }
-  const StepResult replicated = leader.replicate_now();
+  // The first batch is still unanswered; one heartbeat interval later it is resent.
+  leader.on_tick();
+  const StepResult replicated = leader.on_tick();
   for (const Outbound& message : replicated.outbound) {
     if (followers.find(message.to) == followers.end()) {
       continue;

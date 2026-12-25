@@ -31,6 +31,8 @@ enum class Error {
   // lose the request: poll_leader_transfer keeps returning this until the
   // next transfer_leader. A leader that is still in charge accepts writes again.
   TransferFailed,
+  // A request queue is full; try again later.
+  Busy,
 };
 
 inline const char* to_string(Error error) {
@@ -55,6 +57,8 @@ inline const char* to_string(Error error) {
       return "lease expired";
     case Error::TransferFailed:
       return "transfer failed";
+    case Error::Busy:
+      return "busy";
   }
   return "unknown";
 }

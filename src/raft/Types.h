@@ -764,10 +764,10 @@ struct SnapshotMeta {
   friend bool operator==(const SnapshotMeta&, const SnapshotMeta&) = default;
 };
 
-// Opaque application bytes plus the meta that places them in the log.
-struct Snapshot {
+// A stored image: its description and the size of its file.
+struct SnapshotInfo {
   SnapshotMeta meta{};
-  std::string data;
+  std::uint64_t size{0};
 };
 
 inline std::string snapshot_id_from(const LogId& id) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright 2026 easyraft contributors
 
-#include "raft/Raft.h"
+#include "test/unit/raft/Cluster.h"
 
 #include <gtest/gtest.h>
 
@@ -19,6 +19,7 @@ Config pinned(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
   return config;
 }
 
@@ -30,16 +31,9 @@ LogEntry entry(Term term, NodeId node, LogIndex index, EntryKind kind, std::stri
   return value;
 }
 
-class FailAfterAppends final : public RaftLogStorage {
+class FailAfterAppends final : public test::ForwardingStorage {
  public:
   explicit FailAfterAppends(int succeed) : succeed_(succeed) {}
-
-  Result<void> save_vote(const Vote& vote) override { return inner_.save_vote(vote); }
-  Result<std::optional<Vote>> load_vote() override { return inner_.load_vote(); }
-  Result<void> save_membership(const Membership& membership) override {
-    return inner_.save_membership(membership);
-  }
-  Result<std::optional<Membership>> load_membership() override { return inner_.load_membership(); }
 
   Result<void> append(const std::vector<LogEntry>& entries) override {
     if (appends_ >= succeed_) {
@@ -49,17 +43,7 @@ class FailAfterAppends final : public RaftLogStorage {
     return inner_.append(entries);
   }
 
-  Result<void> save_snapshot(const Snapshot& snapshot) override { return inner_.save_snapshot(snapshot); }
-  Result<std::optional<Snapshot>> load_snapshot() override { return inner_.load_snapshot(); }
-  Result<void> purge_through(LogIndex index) override { return inner_.purge_through(index); }
-
-  Result<void> truncate_from(LogIndex index) override { return inner_.truncate_from(index); }
-  Result<std::vector<LogEntry>> read(LogIndex from, LogIndex to) override { return inner_.read(from, to); }
-
-  const std::vector<LogEntry>& persisted_log() const { return inner_.persisted_log(); }
-
  private:
-  MemoryLogStorage inner_;
   int succeed_;
   int appends_{0};
 };
@@ -84,10 +68,6 @@ class CursorStateMachine final : public RaftStateMachine {
   }
 
   LogIndex last_applied() const override { return last_; }
-
-  Result<std::string> build_snapshot() override {
-    return Result<std::string>::success(std::string{});
-  }
 
   Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
     if (meta.last_included.index < last_) {

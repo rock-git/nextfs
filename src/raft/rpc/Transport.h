@@ -9,8 +9,10 @@
 #include "raft/Node.h"
 #include "raft/rpc/Service.h"
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,6 +32,9 @@ class RpcMessageBus final : public MessageBus {
  public:
   void send(const Envelope& message) override;
 
+  // Takes inbound envelopes instead of the queue, on an RPC thread. It returns
+  // false to refuse one. Set before the server starts.
+  void on_inbound(std::function<bool(Envelope)> handler) { handler_ = std::move(handler); }
   // False when the inbound queue is already at `max_queued`.
   bool try_enqueue_inbound(Envelope message);
   std::deque<Envelope> take_inbound();
@@ -43,6 +48,7 @@ class RpcMessageBus final : public MessageBus {
   mutable std::mutex mutex_;
   std::deque<Envelope> inbound_;
   std::deque<Envelope> outbound_;
+  std::function<bool(Envelope)> handler_;
 };
 
 struct RpcNetworkOptions {
@@ -73,14 +79,28 @@ class RpcNetwork {
   RpcMessageBus& bus() { return bus_; }
   const RpcMessageBus& bus() const { return bus_; }
 
-  // Drop a send that cannot reach its peer. Raft retries on the next heartbeat.
+  // Starts sending every queued envelope and returns at once. A send that
+  // cannot reach its peer, or finds kMaxInFlight already on the way to it, is
+  // dropped: raft retries on the next heartbeat.
   void flush();
+  // Blocks until every started send has finished.
+  void wait_idle();
+
+  static constexpr std::size_t kMaxInFlight = 64;
   std::deque<Envelope> poll();
 
  private:
   class Service;
 
+  struct InFlight {
+    std::mutex mutex;
+    std::condition_variable idle;
+    std::map<NodeId, std::size_t> per_peer;
+    std::size_t total{0};
+  };
+
   void open_endpoints();
+  static CoTask<void> deliver(serde::ClientContext ctx, Envelope envelope, InFlight* flight);
 
   NodeId self_{0};
   RpcNetworkOptions options_;
@@ -89,6 +109,7 @@ class RpcNetwork {
   std::unique_ptr<net::Server> server_;
   std::unique_ptr<net::Client> client_;
   RpcMessageBus bus_;
+  InFlight in_flight_;
   std::map<NodeId, net::Address> peers_;
   bool started_{false};
   bool service_registered_{false};
@@ -124,6 +145,7 @@ class RpcReplica {
   std::size_t deliver();
   void tick();
   void flush();
+  void wait_idle() { network_.wait_idle(); }
 
   RaftNode& node() { return *node_; }
   const RaftNode& node() const { return *node_; }
@@ -137,8 +159,8 @@ class RpcReplica {
   std::unique_ptr<RaftNode> node_;
 };
 
-// One cluster step: deliver inbound RPCs, tick, flush outbound, then drain
-// the responses those flushes produced.
+// For tests: one cluster step, delivering inbound RPCs, ticking, and sending,
+// waiting for each round of sends so the next can see the replies.
 void drive(const std::vector<RpcReplica*>& replicas, int rounds = 8);
 
 }  // namespace nextfs::raft::rpc

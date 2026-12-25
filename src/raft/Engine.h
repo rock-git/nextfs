@@ -9,6 +9,7 @@
 #include "raft/Types.h"
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -25,11 +26,14 @@ enum class CommandKind {
   Truncate,
   Append,
   Apply,
-  // `build_snapshot` asks the runtime to read the state machine. Otherwise
-  // `snapshot.data` is the image to store and install.
-  SaveSnapshot,
-  // Drop log entries at or below `index` once `SaveSnapshot` has succeeded.
+  // Store `data` at `offset` of the image being received.
+  WriteChunk,
+  // Make the received image current, then report on_install_adopted.
+  AdoptSnapshot,
+  // Drop log entries at or below `index`, which the snapshot covers.
   Purge,
+  // Drop the whole log; it continues after `id`.
+  ResetLog,
   // A linearizable read may be served at `index`. `read_id` identifies it.
   // The runtime observes this only after Apply commands for that index.
   ReadReady,
@@ -44,8 +48,10 @@ struct Command {
   LogIndex index{0};
   std::vector<LogEntry> entries;
   LogEntry entry{};
-  Snapshot snapshot{};
-  bool build_snapshot{false};
+  SnapshotInfo snapshot{};
+  std::uint64_t offset{0};
+  std::string data;
+  LogId id{};
   // Set on ReadReady and ReadAborted.
   std::uint64_t read_id{0};
 };
@@ -74,16 +80,15 @@ struct VoteStep {
 struct AppendStep {
   StepResult step;
   AppendEntriesResponse response;
+  // The entries are not on disk yet. `on_durable` sends the reply instead.
+  bool deferred{false};
 };
 
 struct InstallStep {
   StepResult step;
   InstallSnapshotResponse response;
-};
-
-struct SnapshotBuild {
-  StepResult step;
-  bool started{false};
+  // The reply waits for the image to be adopted, or there is none.
+  bool deferred{false};
 };
 
 // A leadership transfer accepted by the leader. `step` may already contain
@@ -114,23 +119,27 @@ class Engine {
 
   // `already_applied` is the state machine's cursor. Entries at or below it are
   // not emitted again when a leader re-commits the prefix.
-  // `snapshot`, when present, is applied state. Log entries at or below its
-  // last included index are dropped. `already_applied` is raised to that index
-  // when the state machine cursor is behind the image.
+  // `snapshot`, when present, is applied state, and `already_applied` is raised
+  // to its index. `start` is the entry before the first one in `log`; index 0
+  // when the log starts at 1. A log that does not join the snapshot is dropped.
   StepResult recover(Membership membership,
                      Vote vote,
                      std::vector<LogEntry> log,
                      LogIndex already_applied = 0,
-                     std::optional<Snapshot> snapshot = std::nullopt);
+                     std::optional<SnapshotInfo> snapshot = std::nullopt,
+                     LogId start = {});
   StepResult on_tick();
   ProposeResult propose(std::string data);
-  // Compact through `last_applied`. `started` is false when nothing new has
-  // been applied since the current snapshot. The runtime builds the bytes,
-  // stores them, then calls `store_snapshot_bytes` before the image can be sent.
-  SnapshotBuild begin_snapshot();
-  void store_snapshot_bytes(std::string data);
-  // One replication pass. A leader uses this after a snapshot's bytes are stored.
-  StepResult replicate_now();
+  // The runtime has stored an image it wrote itself, covering a committed
+  // index. Log entries it covers are purged, up to `log_retain_bytes`.
+  StepResult on_local_snapshot(SnapshotInfo snapshot);
+  // The image being installed, if any.
+  const std::optional<SnapshotInfo>& installing() const { return installing_snapshot_; }
+  // It has been adopted and the state machine loaded, or (`ok` false) lost.
+  StepResult on_install_adopted(bool ok);
+  // Id of the entry at `index`, also when it was purged but the id is known.
+  std::optional<LogId> log_id(LogIndex index) const;
+  Membership membership_at(LogIndex index) const;
   // Appends a joint config of the current voters and `voters`, then the
   // uniform target once that joint entry commits. Learners stay learners,
   // except one named in `voters`: that node is promoted and leaves the
@@ -189,6 +198,25 @@ class Engine {
   Result<void> poll_transfer() const;
   bool leader_transfer_active() const;
 
+  // By default an appended entry counts as durable at once. A runtime that
+  // writes the log elsewhere calls this before recover() and reports progress
+  // with on_durable(). The leader then counts itself by that watermark, and a
+  // follower acknowledges only what is under it.
+  void set_deferred_durability() { deferred_ = true; }
+  // Everything through `index` is on disk. `epoch` is the number of Truncate
+  // commands emitted before that write was queued; a report from before a
+  // later truncation is ignored.
+  StepResult on_durable(std::uint64_t epoch, LogIndex index);
+  LogIndex durable_index() const { return deferred_ ? durable_ : last_index_; }
+  // By default every step carries Apply commands for all it committed. In
+  // manual mode the runtime takes them a few at a time instead, so that a long
+  // backlog does not stall it. Set before recover().
+  void set_manual_apply() { manual_apply_ = true; }
+  StepResult take_applies(std::size_t max);
+  // Leader, with this term's first entry committed and applied.
+  bool ready() const;
+  // Payload bytes a leader has appended and not yet committed; 0 elsewhere.
+  std::size_t uncommitted_bytes() const { return leading_ ? uncommitted_bytes_ : 0; }
   VoteStep on_pre_vote(const VoteRequest& request);
   StepResult on_pre_vote_response(NodeId from, const PreVoteResponse& response);
   VoteStep on_vote(const VoteRequest& request);
@@ -212,10 +240,10 @@ class Engine {
   LogIndex last_applied() const { return last_applied_; }
   // Zero when no snapshot is stored. Otherwise the last included index.
   LogIndex compacted_index() const;
-  // First log index that can still be sent or stored. `compacted_index() + 1`.
-  LogIndex first_available_index() const { return compacted_index() + 1; }
+  // First log index that can still be sent. At most `compacted_index() + 1`.
+  LogIndex first_available_index() const { return purged_.index + 1; }
   std::optional<SnapshotMeta> snapshot_meta() const;
-  const std::vector<LogEntry>& log() const { return log_; }
+  const std::deque<LogEntry>& log() const { return log_; }
   std::string debug() const;
 
  private:
@@ -233,11 +261,22 @@ class Engine {
     std::uint64_t read_ack_timeout{0};
     std::uint64_t snapshot_offset{0};
     std::string snapshot_id;
+    // End of the one batch (or snapshot chunk) on the wire, zero when none.
+    // The transport does not preserve order, so there is never a second one.
+    LogIndex inflight{0};
+    std::uint64_t inflight_tick{0};
   };
 
   struct IncomingSnapshot {
     SnapshotMeta meta{};
-    std::string data;
+    // Two leaders' images of one index need not be byte for byte the same.
+    Vote sender{};
+    std::uint64_t received{0};
+  };
+
+  struct PendingInstall {
+    NodeId leader{0};
+    InstallSnapshotResponse response;
   };
 
   struct Campaign {
@@ -293,6 +332,10 @@ class Engine {
   void serve_reads(StepResult& out);
   void abort_reads(StepResult& out);
   void append_local(StepResult& out, EntryKind kind, std::string data);
+  void emit_truncate(StepResult& out, LogIndex index);
+  void emit_reset(StepResult& out, const LogId& prev);
+  // A new leader has confirmed nothing, and must not get an older one's ack.
+  void forget_acks();
   void truncate_from(StepResult& out, LogIndex index);
   void advance_commit(StepResult& out);
   void adopt_membership(StepResult& out, Membership next);
@@ -300,12 +343,17 @@ class Engine {
   Membership membership_from_log() const;
   void sync_progress();
   void continue_membership(StepResult& out);
-  void maybe_auto_snapshot(StepResult& out);
-  void start_snapshot(StepResult& out);
-  void install_snapshot(StepResult& out, Snapshot snapshot);
-  Membership membership_at(LogIndex index) const;
+  // Moves the purge point up to the snapshot, keeping `log_retain_bytes`.
+  void compact(StepResult& out);
+  void install_snapshot(StepResult& out, SnapshotInfo snapshot);
   std::vector<NodeId> peers() const;
+  // Heartbeat, commit and read rounds. A peer with a batch on the wire gets no entries.
   void replicate_all(StepResult& out);
+  // After a local append: peers with a batch on the wire get nothing.
+  void replicate_new(StepResult& out);
+  bool batch_in_flight(const Progress& progress) const;
+  bool check_quorum() const;
+  void index_membership(const LogEntry& entry);
   void send_append(StepResult& out, NodeId to);
   void send_snapshot(StepResult& out, NodeId to);
   void send_vote_requests(StepResult& out,
@@ -321,6 +369,9 @@ class Engine {
   void send_timeout_now(StepResult& out);
   void establish_leader(StepResult& out);
   void enqueue_applies(StepResult& out);
+  void apply_next(StepResult& out, std::size_t max);
+  // Payload bytes of the entries past `after` through `upto`.
+  std::size_t payload_bytes(LogIndex after, LogIndex upto) const;
 
   NodeId id_;
   Config config_;
@@ -333,16 +384,24 @@ class Engine {
   Vote vote_{};
   Role role_{Role::Follower};
   bool leading_{false};
-  std::vector<LogEntry> log_;
-  std::optional<Snapshot> snapshot_;
-  // False while a local snapshot has been compacted in memory but the runtime
-  // has not yet copied the state-machine bytes in.
-  bool snapshot_data_ready_{false};
+  std::deque<LogEntry> log_;
+  // Membership entries past the snapshot, so no query has to scan the log.
+  std::map<LogIndex, Membership> memberships_;
+  std::optional<SnapshotInfo> snapshot_;
+  // The last entry dropped from `log_`, index 0 when the log starts at 1.
+  LogId purged_{};
   std::optional<IncomingSnapshot> incoming_;
+  // Set between the last chunk and on_install_adopted. No append is taken then.
+  std::optional<SnapshotInfo> installing_snapshot_;
+  PendingInstall pending_install_{};
   LogIndex last_index_{0};
   LogIndex commit_index_{0};
   LogIndex last_applied_{0};
   std::uint64_t now_{0};
+  bool manual_apply_{false};
+  // Leader: its blank entry, and the bytes appended past the commit index.
+  LogIndex term_start_{0};
+  std::size_t uncommitted_bytes_{0};
   // Copied onto AppendEntries and echoed by the follower. Read confirmation
   // bumps it so an older in-flight ack cannot be counted.
   std::uint64_t heartbeat_seq_{0};
@@ -356,6 +415,18 @@ class Engine {
   std::optional<Campaign> pre_campaign_;
   std::uint64_t next_probe_{0};
   std::map<NodeId, Progress> progress_;
+  bool deferred_{false};
+  LogIndex durable_{0};
+  std::uint64_t log_epoch_{0};
+  // Follower: the highest index known to match the current leader's log.
+  LogIndex verified_{0};
+  // Follower: the reply waiting for `needed` to reach the disk.
+  struct PendingAck {
+    NodeId to{0};
+    LogIndex needed{0};
+    AppendEntriesResponse response;
+  };
+  std::optional<PendingAck> pending_ack_;
   std::vector<PendingRead> reads_;
   std::uint64_t next_read_id_{1};
   std::optional<Transfer> transfer_;

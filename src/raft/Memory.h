@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+
 #include <limits>
 #include <map>
 #include <memory>
@@ -16,6 +17,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace nextfs::raft {
 
@@ -50,34 +56,78 @@ class MemoryLogStorage final : public RaftLogStorage {
     return Result<std::optional<Membership>>::success(membership_);
   }
 
-  Result<void> save_snapshot(const Snapshot& snapshot) override {
-    if (!snapshot_acceptable(snapshot)) {
+  Result<UniqueFd> create_snapshot() override {
+    written_ = new_image();
+    return duplicate(written_);
+  }
+
+  Result<UniqueFd> pending_snapshot() override { return duplicate(written_); }
+
+  void discard_snapshot() override { written_.reset(); }
+
+  Result<void> write_snapshot_chunk(std::uint64_t offset, std::string_view data) override {
+    if (offset == 0) {
+      received_ = new_image();
+    }
+    if (!received_ || ::pwrite(received_.get(), data.data(), data.size(), static_cast<off_t>(offset)) !=
+                          static_cast<ssize_t>(data.size())) {
+      received_.reset();
       return Result<void>::failure(Error::Storage);
     }
-    snapshot_ = snapshot;
-    compacted_through_ = snapshot.meta.last_included.index;
     return Result<void>::success();
   }
 
-  Result<std::optional<Snapshot>> load_snapshot() override {
-    return Result<std::optional<Snapshot>>::success(snapshot_);
+  Result<void> adopt_snapshot(const SnapshotInfo& info, bool received) override {
+    UniqueFd& image = received ? received_ : written_;
+    struct stat st {};
+    if (!snapshot_acceptable(info) || !image || ::fstat(image.get(), &st) != 0 ||
+        static_cast<std::uint64_t>(st.st_size) != info.size) {
+      return Result<void>::failure(Error::Storage);
+    }
+    current_ = std::move(image);
+    snapshot_ = info;
+    return Result<void>::success();
+  }
+
+  Result<std::optional<SnapshotInfo>> load_snapshot() override {
+    return Result<std::optional<SnapshotInfo>>::success(snapshot_);
+  }
+
+  Result<UniqueFd> open_snapshot(LogIndex index) override {
+    if (!snapshot_ || snapshot_->meta.last_included.index != index) {
+      return Result<UniqueFd>::failure(Error::Storage);
+    }
+    return duplicate(current_);
   }
 
   Result<void> purge_through(LogIndex index) override {
-    if (!snapshot_ || index != snapshot_->meta.last_included.index) {
+    if (!snapshot_ || index > snapshot_->meta.last_included.index || index < compacted_through_) {
       return Result<void>::failure(Error::Storage);
     }
     std::vector<LogEntry> kept;
-    kept.reserve(log_.size());
     for (const LogEntry& entry : log_) {
       if (entry.id.index > index) {
         kept.push_back(entry);
+      } else if (entry.id.index == index) {
+        start_ = entry.id;
       }
     }
     log_ = std::move(kept);
-    compacted_through_ = index;
+    if (index == snapshot_->meta.last_included.index) {
+      start_ = snapshot_->meta.last_included;
+    }
+    compacted_through_ = std::max(compacted_through_, index);
     return Result<void>::success();
   }
+
+  Result<void> reset_log(const LogId& prev) override {
+    log_.clear();
+    start_ = prev;
+    compacted_through_ = prev.index;
+    return Result<void>::success();
+  }
+
+  Result<LogId> log_start() override { return Result<LogId>::success(start_); }
 
   Result<void> append(const std::vector<LogEntry>& entries) override {
     if (entries.empty()) {
@@ -105,7 +155,7 @@ class MemoryLogStorage final : public RaftLogStorage {
       log_.clear();
       return Result<void>::success();
     }
-    if (index <= compacted_through_) {
+    if (index <= compacted_through_ || (snapshot_ && index <= snapshot_->meta.last_included.index)) {
       return Result<void>::failure(Error::Storage);
     }
     if (log_.empty() || index > log_.back().id.index) {
@@ -144,26 +194,36 @@ class MemoryLogStorage final : public RaftLogStorage {
   bool has_membership() const { return has_membership_; }
 
  private:
-  bool snapshot_acceptable(const Snapshot& snapshot) const {
-    if (snapshot.meta.last_included.index == 0 || snapshot.meta.snapshot_id.empty() ||
-        snapshot.data.size() > kMaxSnapshotDataBytes) {
+  static UniqueFd new_image() { return UniqueFd(::memfd_create("raft-snapshot", MFD_CLOEXEC)); }
+
+  static Result<UniqueFd> duplicate(const UniqueFd& image) {
+    UniqueFd copy(image ? ::fcntl(image.get(), F_DUPFD_CLOEXEC, 0) : -1);
+    if (!copy) {
+      return Result<UniqueFd>::failure(Error::Storage);
+    }
+    return Result<UniqueFd>::success(std::move(copy));
+  }
+
+  bool snapshot_acceptable(const SnapshotInfo& info) const {
+    if (info.meta.last_included.index == 0 || info.meta.snapshot_id.empty()) {
       return false;
     }
-    if (snapshot_ && snapshot.meta.last_included.index < snapshot_->meta.last_included.index) {
-      return false;
+    if (!snapshot_) {
+      return true;
     }
-    if (snapshot_ && snapshot.meta.last_included.index == snapshot_->meta.last_included.index &&
-        snapshot.meta.last_included != snapshot_->meta.last_included) {
-      return false;
-    }
-    return true;
+    const LogId& current = snapshot_->meta.last_included;
+    return info.meta.last_included.index > current.index || info.meta.last_included == current;
   }
 
   Vote vote_{};
   bool has_vote_{false};
   Membership membership_{};
   bool has_membership_{false};
-  std::optional<Snapshot> snapshot_;
+  std::optional<SnapshotInfo> snapshot_;
+  UniqueFd written_;
+  UniqueFd received_;
+  UniqueFd current_;
+  LogId start_{};
   LogIndex compacted_through_{0};
   std::vector<LogEntry> log_;
 };
@@ -227,8 +287,8 @@ class MemoryStateMachine final : public RaftStateMachine {
   LogIndex last_applied() const override { return last_applied_; }
 
   // Length-prefixed application payloads. Not a disk format; FileLogStorage
-  // has its own snapshot record.
-  Result<std::string> build_snapshot() override {
+  // has its own snapshot record. Not part of RaftStateMachine.
+  Result<std::string> build_snapshot() const {
     std::string out;
     if (data_.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
       return Result<std::string>::failure(Error::Storage);
