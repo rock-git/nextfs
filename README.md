@@ -21,8 +21,9 @@ Raft consensus (`nextfs-raft`) and its RPC transport (`nextfs-raft-rpc`): see [s
 Requirements: **gcc 13+ or clang** (tested: gcc 13 full build + tests, gcc 14 one TU, clang 21; gcc 15 hits an internal compiler error in `CallContext.h`), CMake >= 3.24,
 Boost (filesystem, system, program_options, plus whatever folly needs), glog, double-conversion, libevent,
 OpenSSL, and rdma-core headers/library (`libibverbs`, needed even for TCP-only use in this version).
-folly, fmt, gflags, scnlib, toml11, zstd and googletest are git submodules (`git submodule update --init`). folly is stock
-upstream (v2026.12.07.00), no patches.
+Building vendored libfuse also needs **meson** and **ninja**.
+folly, fmt, gflags, scnlib, toml11, zstd, googletest and libfuse are git submodules (`git submodule update --init`). folly is stock
+upstream (v2026.12.07.00), no patches. libfuse is pinned to upstream tag `fuse-3.18.3`.
 
 ```sh
 cmake -S . -B build -G Ninja            # add -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang for clang
@@ -45,9 +46,12 @@ add_subdirectory(third_party/nextfs-rpc)       # or FetchContent
 target_link_libraries(my_app PRIVATE nextfs-rpc)
 ```
 
-- A parent project may provide its own `folly`, `fmt`, `scn::scn`, `toml11`, `libzstd_static` targets; nextfs-rpc then
+- A parent project may provide its own `folly`, `fmt`, `scn::scn`, `toml11`, `libzstd_static`, `libfuse` targets; nextfs-rpc then
   skips its submodule copy. The folly must be about as new as the submodule (no `folly/experimental`, has
   `co_withExecutor`); 3FS's patched 2023 folly does not work.
+- libfuse is built from the submodule with meson (upstream has no CMake) and exposed as the CMake target `libfuse`
+  (headers under `fuse3/`, static `libfuse3.a`). Link it with `target_link_libraries(... PRIVATE libfuse)` and
+  `#include <fuse3/fuse.h>` after defining `FUSE_USE_VERSION`. It is not linked into `nextfs-rpc`.
 - Build everything with `-msse4.2 -mavx2` on x86_64 (folly F14 containers depend on it; nextfs-rpc sets it only when it
   is the top-level project).
 - See `examples/echo.cc` for a server + client. Service ids and error codes: nextfs-rpc keeps 3FS's

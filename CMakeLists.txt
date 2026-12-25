@@ -95,6 +95,10 @@ if(NOT TARGET toml11)
   add_subdirectory(third_party/toml11 EXCLUDE_FROM_ALL)
   restore_compile_flags()
 endif()
+# libfuse is meson-based; expose headers + static lib as target libfuse. Not linked into nextfs-rpc.
+if(NOT TARGET libfuse)
+  include(cmake/LibFuse.cmake)
+endif()
 
 file(GLOB_RECURSE NEXTFS_RPC_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/*.cc)
 list(FILTER NEXTFS_RPC_SOURCES EXCLUDE REGEX "/src/raft/")  # built as nextfs-raft

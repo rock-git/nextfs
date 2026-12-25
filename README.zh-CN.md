@@ -16,8 +16,9 @@ Raft 一致性库（`nextfs-raft`）及其 RPC 传输（`nextfs-raft-rpc`）：�
 依赖：**gcc 13+ 或 clang**（已测试：gcc 13 完整构建 + 测试，gcc 14 单个编译单元，clang 21；gcc 15 在 `CallContext.h` 处触发编译器内部错误），CMake >= 3.24，
 Boost（filesystem、system、program_options，以及 folly 所需的其他组件），glog、double-conversion、libevent、
 OpenSSL，以及 rdma-core 头文件/库（`libibverbs`，当前版本即使只用 TCP 也需要）。
-folly、fmt、gflags、scnlib、toml11、zstd 和 googletest 为 git 子模块（`git submodule update --init`）；folly 使用
-上游原版（v2026.12.07.00），不打补丁。
+构建内置的 libfuse 还需要 **meson** 和 **ninja**。
+folly、fmt、gflags、scnlib、toml11、zstd、googletest 和 libfuse 为 git 子模块（`git submodule update --init`）；folly 使用
+上游原版（v2026.12.07.00），不打补丁。libfuse 锁定上游标签 `fuse-3.18.3`。
 
 ```sh
 cmake -S . -B build -G Ninja            # 使用 clang 时加上 -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
@@ -40,9 +41,12 @@ add_subdirectory(third_party/nextfs-rpc)       # 或使用 FetchContent
 target_link_libraries(my_app PRIVATE nextfs-rpc)
 ```
 
-- 父项目可以自行提供 `folly`、`fmt`、`scn::scn`、`toml11`、`libzstd_static` 目标；此时 nextfs-rpc
+- 父项目可以自行提供 `folly`、`fmt`、`scn::scn`、`toml11`、`libzstd_static`、`libfuse` 目标；此时 nextfs-rpc
   会跳过对应的子模块副本。所提供的 folly 版本须与子模块相近（没有 `folly/experimental`，有
   `co_withExecutor`）；3FS 打过补丁的 2023 版 folly 不能用。
+- libfuse 由子模块经 meson 构建（上游没有 CMake），并导出为 CMake 目标 `libfuse`
+  （头文件位于 `fuse3/`，静态库为 `libfuse3.a`）。使用方通过 `target_link_libraries(... PRIVATE libfuse)` 链接，
+  并在定义 `FUSE_USE_VERSION` 后 `#include <fuse3/fuse.h>`。它不会链入 `nextfs-rpc`。
 - 在 x86_64 上所有代码都要用 `-msse4.2 -mavx2` 编译（folly F14 容器依赖于此；nextfs-rpc 仅在作为
   顶层项目时才会设置该选项）。
 - 服务端 + 客户端示例见 `examples/echo.cc`。服务 id 与错误码：nextfs-rpc 保留了 3FS 的
