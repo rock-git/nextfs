@@ -202,7 +202,7 @@ TEST(Learner, NewLearnerCatchesUpFromASnapshot) {
       [&] { return cluster.machine(2).data().size() == 2 && cluster.machine(3).data().size() == 2; },
       20))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
   EXPECT_GT(cluster.node(1).first_available_index(), 1u);
   EXPECT_FALSE(cluster.log_contains(1, "alpha"));
 
@@ -513,8 +513,8 @@ TEST_P(LearnerRestart, RestoresLearnersAfterCompaction) {
   ASSERT_TRUE(cluster.until([&] { return cluster.machine(4).data().size() == 2; }, 30))
       << cluster.debug();
 
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
-  ASSERT_TRUE(cluster.node(4).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(4).ok()) << cluster.debug();
   const auto leader_meta = cluster.node(1).snapshot_meta();
   ASSERT_TRUE(leader_meta.has_value());
   EXPECT_EQ(leader_meta->membership.voters(), (std::vector<NodeId>{1, 2, 3}));

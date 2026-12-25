@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright 2026 easyraft contributors
 
-#include "raft/Raft.h"
+#include "test/unit/raft/Cluster.h"
 
 #include <gtest/gtest.h>
 
@@ -60,18 +60,18 @@ TEST(MemoryGroupStore, LogsVotesAndSnapshotsStayApart) {
   ASSERT_TRUE(first->append({app(1, "group-one-payload")}).ok());
   ASSERT_TRUE(second->append({app(1, "group-two-payload")}).ok());
 
-  Snapshot snap1;
+  test::Snapshot snap1;
   snap1.meta.last_included = LogId{1, 1, 1};
   snap1.meta.membership = Membership{{1, 2}};
   snap1.meta.snapshot_id = snapshot_id_from(snap1.meta.last_included);
   snap1.data = "snap-group-1";
-  Snapshot snap2 = snap1;
+  test::Snapshot snap2 = snap1;
   snap2.meta.last_included = LogId{2, 3, 1};
   snap2.meta.membership = Membership{{3}};
   snap2.meta.snapshot_id = snapshot_id_from(snap2.meta.last_included);
   snap2.data = "snap-group-2";
-  ASSERT_TRUE(first->save_snapshot(snap1).ok());
-  ASSERT_TRUE(second->save_snapshot(snap2).ok());
+  ASSERT_TRUE(test::save_snapshot(*first, snap1).ok());
+  ASSERT_TRUE(test::save_snapshot(*second, snap2).ok());
 
   EXPECT_EQ(first->persisted_vote(), vote1);
   EXPECT_EQ(second->persisted_vote(), vote2);
@@ -81,10 +81,10 @@ TEST(MemoryGroupStore, LogsVotesAndSnapshotsStayApart) {
   ASSERT_EQ(second->persisted_log().size(), 1u);
   EXPECT_EQ(first->persisted_log().front().data, "group-one-payload");
   EXPECT_EQ(second->persisted_log().front().data, "group-two-payload");
-  ASSERT_TRUE(first->load_snapshot().value().has_value());
-  ASSERT_TRUE(second->load_snapshot().value().has_value());
-  EXPECT_EQ(first->load_snapshot().value()->data, "snap-group-1");
-  EXPECT_EQ(second->load_snapshot().value()->data, "snap-group-2");
+  ASSERT_TRUE(test::load_snapshot(*first).value().has_value());
+  ASSERT_TRUE(test::load_snapshot(*second).value().has_value());
+  EXPECT_EQ(test::load_snapshot(*first).value()->data, "snap-group-1");
+  EXPECT_EQ(test::load_snapshot(*second).value()->data, "snap-group-2");
 }
 
 Config pinned(int timeout) {
@@ -93,6 +93,7 @@ Config pinned(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
   return config;
 }
 
@@ -229,8 +230,8 @@ TEST(RaftGroups, RoutesAMessageToItsGroupOnly) {
   EXPECT_EQ(bus.sent.size(), 2u);
 }
 
-Snapshot persisted_image() {
-  Snapshot snapshot;
+test::Snapshot persisted_image() {
+  test::Snapshot snapshot;
   snapshot.meta.last_included = LogId{1, 1, 1};
   snapshot.meta.membership = Membership{{1}};
   snapshot.meta.snapshot_id = snapshot_id_from(snapshot.meta.last_included);
@@ -256,8 +257,6 @@ class RecoveryCallbackMachine final : public RaftStateMachine {
   }
 
   LogIndex last_applied() const override { return last_; }
-
-  Result<std::string> build_snapshot() override { return Result<std::string>::success(std::string(4, '\0')); }
 
   Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
     if (callback_ran) {
@@ -292,9 +291,7 @@ class RecoveryCallbackMachine final : public RaftStateMachine {
 class FailingSnapshotMachine final : public RaftStateMachine {
  public:
   Result<void> apply(const LogEntry&) override { return Result<void>::success(); }
-  LogIndex last_applied() const override { return 0; }
-  Result<std::string> build_snapshot() override { return Result<std::string>::success(std::string{}); }
-  Result<void> install_snapshot(const SnapshotMeta&, std::string_view) override {
+  LogIndex last_applied() const override { return 0; }  Result<void> install_snapshot(const SnapshotMeta&, std::string_view) override {
     return Result<void>::failure(Error::Storage);
   }
 };
@@ -302,7 +299,7 @@ class FailingSnapshotMachine final : public RaftStateMachine {
 TEST(RaftGroups, ReservesTheGroupBeforeRecoveryCallbacks) {
   auto storage = std::make_shared<MemoryLogStorage>();
   ASSERT_TRUE(storage->save_membership(Membership{{1}}).ok());
-  ASSERT_TRUE(storage->save_snapshot(persisted_image()).ok());
+  ASSERT_TRUE(test::save_snapshot(*storage, persisted_image()).ok());
   auto machine = std::make_shared<RecoveryCallbackMachine>();
   RaftGroups host(1, nullptr);
   machine->host = &host;
@@ -333,7 +330,7 @@ TEST(RaftGroups, ReservesTheGroupBeforeRecoveryCallbacks) {
 TEST(RaftGroups, DropsTheReservationWhenRecoveryFails) {
   auto storage = std::make_shared<MemoryLogStorage>();
   ASSERT_TRUE(storage->save_membership(Membership{{1}}).ok());
-  ASSERT_TRUE(storage->save_snapshot(persisted_image()).ok());
+  ASSERT_TRUE(test::save_snapshot(*storage, persisted_image()).ok());
   RaftGroups host(1, nullptr);
   const Result<void> failed = host.add(4, pinned(4), storage, std::make_shared<FailingSnapshotMachine>());
   EXPECT_EQ(failed.error(), Error::Storage);
@@ -396,7 +393,6 @@ class GroupCluster {
         Config config;
         config.heartbeat_interval = 1;
         config.enable_pre_vote = true;
-        config.snapshot_threshold = 0;
         const int step =
             spec.reverse ? static_cast<int>(ids_.size() - 1 - index) : static_cast<int>(index);
         const int timeout = spec.timeout + step * 4;
@@ -490,6 +486,9 @@ class GroupCluster {
     return *found;
   }
   MemoryStateMachine& machine(NodeId id, GroupId group) { return *machines_.at(Key{id, group}); }
+  Result<void> snapshot(NodeId id, GroupId group) {
+    return test::take_snapshot(node(id, group), machine(id, group));
+  }
 
   std::filesystem::path directory(NodeId id, GroupId group) const {
     return FileLogStorage::group_directory(root_ / std::to_string(id), group);
@@ -612,6 +611,10 @@ std::vector<GroupCluster::Spec> two_groups() {
 
 bool both_elected(GroupCluster& cluster) {
   return cluster.agreed(kAlpha, 1) && cluster.agreed(kBeta, 3);
+}
+
+std::filesystem::path image_file(GroupCluster& cluster, NodeId id) {
+  return cluster.directory(id, kAlpha) / ("metadata." + std::to_string(cluster.node(id, kAlpha).compacted_index()));
 }
 
 TEST(MultiGroup, ElectsAndCommitsIndependently) {
@@ -738,7 +741,7 @@ TEST(MultiGroup, ForeignEnvelopeDoesNotChangeLogVoteOrSnapshot) {
   ASSERT_TRUE(cluster.node(1, kAlpha).write("alpha").ok());
   ASSERT_TRUE(cluster.until([&] { return cluster.every_machine_has(kAlpha, "alpha"); }, 30))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1, kAlpha).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1, kAlpha).ok()) << cluster.debug();
   ASSERT_TRUE(cluster.node(1, kAlpha).snapshot_meta().has_value());
 
   const Vote beta_vote = cluster.node(2, kBeta).vote();
@@ -835,25 +838,25 @@ TEST(MultiGroup, FileStoresRecoverEachGroupSeparately) {
     EXPECT_EQ(alpha_dir.filename(), "10");
     EXPECT_EQ(beta_dir.filename(), "20");
     EXPECT_EQ(alpha_dir.parent_path().filename(), "groups");
-    EXPECT_TRUE(std::filesystem::is_regular_file(alpha_dir / "log"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(beta_dir / "log"));
-    EXPECT_FALSE(std::filesystem::exists(alpha_dir.parent_path().parent_path() / "log"));
-    EXPECT_TRUE(file_contains(alpha_dir / "log", "alpha"));
-    EXPECT_FALSE(file_contains(alpha_dir / "log", "beta"));
-    EXPECT_TRUE(file_contains(beta_dir / "log", "beta"));
-    EXPECT_FALSE(file_contains(beta_dir / "log", "alpha"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(alpha_dir / "log.1"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(beta_dir / "log.1"));
+    EXPECT_FALSE(std::filesystem::exists(alpha_dir.parent_path().parent_path() / "log.1"));
+    EXPECT_TRUE(file_contains(alpha_dir / "log.1", "alpha"));
+    EXPECT_FALSE(file_contains(alpha_dir / "log.1", "beta"));
+    EXPECT_TRUE(file_contains(beta_dir / "log.1", "beta"));
+    EXPECT_FALSE(file_contains(beta_dir / "log.1", "alpha"));
     EXPECT_TRUE(std::filesystem::is_regular_file(alpha_dir / "vote"));
     EXPECT_TRUE(std::filesystem::is_regular_file(beta_dir / "vote"));
     EXPECT_NE(read_file(alpha_dir / "vote"), read_file(beta_dir / "vote"));
   }
 
   for (NodeId id : kNodes) {
-    ASSERT_TRUE(cluster.node(id, kAlpha).trigger_snapshot().ok()) << id << "\n" << cluster.debug();
+    ASSERT_TRUE(cluster.snapshot(id, kAlpha).ok()) << id << "\n" << cluster.debug();
     EXPECT_TRUE(cluster.node(id, kAlpha).snapshot_meta().has_value());
     EXPECT_FALSE(cluster.node(id, kBeta).snapshot_meta().has_value());
-    EXPECT_TRUE(file_contains(cluster.directory(id, kAlpha) / "snapshot", "alpha"));
-    EXPECT_FALSE(file_contains(cluster.directory(id, kAlpha) / "snapshot", "beta"));
-    EXPECT_FALSE(std::filesystem::exists(cluster.directory(id, kBeta) / "snapshot"));
+    EXPECT_TRUE(file_contains(image_file(cluster, id), "alpha"));
+    EXPECT_FALSE(file_contains(image_file(cluster, id), "beta"));
+    EXPECT_FALSE(std::filesystem::exists(cluster.directory(id, kBeta) / "snapshot.meta"));
   }
 
   cluster.restart();
@@ -878,10 +881,10 @@ TEST(MultiGroup, FileStoresRecoverEachGroupSeparately) {
     EXPECT_FALSE(log_has(alpha, "beta"));
     EXPECT_TRUE(log_has(beta, "beta"));
     EXPECT_FALSE(log_has(beta, "alpha"));
-    EXPECT_TRUE(file_contains(cluster.directory(id, kBeta) / "log", "beta"));
-    EXPECT_FALSE(file_contains(cluster.directory(id, kBeta) / "log", "alpha"));
-    EXPECT_TRUE(file_contains(cluster.directory(id, kAlpha) / "snapshot", "alpha"));
-    EXPECT_FALSE(file_contains(cluster.directory(id, kAlpha) / "snapshot", "beta"));
+    EXPECT_TRUE(file_contains(cluster.directory(id, kBeta) / "log.1", "beta"));
+    EXPECT_FALSE(file_contains(cluster.directory(id, kBeta) / "log.1", "alpha"));
+    EXPECT_TRUE(file_contains(image_file(cluster, id), "alpha"));
+    EXPECT_FALSE(file_contains(image_file(cluster, id), "beta"));
     EXPECT_FALSE(alpha.failed());
     EXPECT_FALSE(beta.failed());
   }

@@ -5,10 +5,7 @@
 #include "common/utils/Duration.h"
 #include "raft/rpc/Service.h"
 
-#include <folly/coro/BlockingWait.h>
-#include <folly/coro/Collect.h>
 #include <utility>
-#include <vector>
 
 namespace nextfs::raft::rpc {
 namespace {
@@ -34,6 +31,9 @@ void RpcMessageBus::send(const Envelope& message) {
 }
 
 bool RpcMessageBus::try_enqueue_inbound(Envelope message) {
+  if (handler_) {
+    return handler_(std::move(message));
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   if (inbound_.size() >= max_queued) {
     return false;
@@ -144,6 +144,7 @@ void RpcNetwork::stop() {
     return;
   }
   server_->stopAndJoin();
+  wait_idle();
   client_->stopAndJoin();
   started_ = false;
   stopped_once_ = true;
@@ -161,29 +162,46 @@ void RpcNetwork::set_peer(NodeId id, net::Address address) { peers_[id] = addres
 
 void RpcNetwork::set_peers(const std::map<NodeId, net::Address>& peers) { peers_ = peers; }
 
+CoTask<void> RpcNetwork::deliver(serde::ClientContext ctx, Envelope envelope, InFlight* flight) {
+  const NodeId to = envelope.to;
+  // Reading a snapshot chunk happens here, off the raft thread.
+  if (load_chunk(envelope)) {
+    (void)co_await RaftRpc<>{}.deliver(ctx, envelope);
+  }
+  std::lock_guard<std::mutex> lock(flight->mutex);
+  --flight->per_peer[to];
+  if (--flight->total == 0) {
+    flight->idle.notify_all();
+  }
+}
+
 void RpcNetwork::flush() {
   auto outbound = bus_.take_outbound();
-  if (outbound.empty() || client_ == nullptr) {
+  if (!started_) {
     return;
   }
-  std::vector<CoTask<void>> sends;
-  sends.reserve(outbound.size());
   for (Envelope& message : outbound) {
     const auto peer = peers_.find(message.to);
     if (peer == peers_.end()) {
       continue;
     }
-    auto ctx = client_->serdeCtx(peer->second);
-    sends.push_back([](serde::ClientContext ctx, Envelope envelope) -> CoTask<void> {
-      (void)co_await RaftRpc<>{}.deliver(ctx, envelope);
-    }(std::move(ctx), std::move(message)));
+    {
+      std::lock_guard<std::mutex> lock(in_flight_.mutex);
+      if (in_flight_.per_peer[message.to] >= kMaxInFlight) {
+        continue;
+      }
+      ++in_flight_.per_peer[message.to];
+      ++in_flight_.total;
+    }
+    co_withExecutor(&client_->tpg().procThreadPool().pickNext(),
+                    deliver(client_->serdeCtx(peer->second), std::move(message), &in_flight_))
+        .start();
   }
-  if (sends.empty()) {
-    return;
-  }
-  // Wait for this batch so the caller's next deliver() can observe replies,
-  // but send to every peer concurrently so one slow peer does not stall the rest.
-  folly::coro::blockingWait(folly::coro::collectAllRange(std::move(sends)));
+}
+
+void RpcNetwork::wait_idle() {
+  std::unique_lock<std::mutex> lock(in_flight_.mutex);
+  in_flight_.idle.wait(lock, [this] { return in_flight_.total == 0; });
 }
 
 std::deque<Envelope> RpcNetwork::poll() { return bus_.take_inbound(); }
@@ -242,6 +260,7 @@ void drive(const std::vector<RpcReplica*>& replicas, int rounds) {
     bool progress = false;
     for (RpcReplica* replica : replicas) {
       replica->flush();
+      replica->wait_idle();
     }
     for (RpcReplica* replica : replicas) {
       if (replica->deliver() != 0) {
@@ -254,6 +273,7 @@ void drive(const std::vector<RpcReplica*>& replicas, int rounds) {
   }
   for (RpcReplica* replica : replicas) {
     replica->flush();
+    replica->wait_idle();
   }
 }
 

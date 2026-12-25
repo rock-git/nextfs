@@ -4,13 +4,16 @@
 #include "raft/File.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <new>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,26 +27,24 @@ namespace {
 constexpr std::uint32_t kVoteMagic = 0x54565245u;         // 'ERVT'
 constexpr std::uint32_t kMembershipMagic = 0x424D5245u;   // 'ERMB'
 constexpr std::uint32_t kLogMagic = 0x474C5245u;          // 'ERLG'
-constexpr std::uint32_t kSnapshotMagic = 0x53535245u;    // 'ERSS'
+constexpr std::uint32_t kSnapshotMagic = 0x4D535245u;    // 'ERSM'
 constexpr std::uint32_t kVersion = 1u;
-constexpr std::uint64_t kLogHeaderSize = 8;
+constexpr std::uint32_t kLogVersion = 2u;
+constexpr std::uint64_t kLogHeaderSize = 44;
 constexpr std::size_t kVoteBytes = 29;
 constexpr std::uint32_t kEntryPrefix = 29u;
 constexpr std::uint64_t kRecordFraming = 8;
 constexpr std::uint32_t kMaxVoters = 100000u;
 constexpr std::uint32_t kMaxSnapshotId = 1024u;
 constexpr std::uint64_t kMaxMetaBytes = 1u << 20;
-// magic, version, index, term, node, id length, membership length, data length, crc.
-constexpr std::uint64_t kSnapshotOverhead = 52;
-// Every byte encode_snapshot can write must fit through load_snapshot.
-constexpr std::uint64_t kMaxSnapshotFile =
-    kMaxSnapshotDataBytes + kMaxMetaBytes + kMaxSnapshotId + kSnapshotOverhead;
-
 constexpr const char* kVoteName = "vote";
 constexpr const char* kMembershipName = "membership";
 constexpr const char* kLogName = "log";
-constexpr const char* kSnapshotName = "snapshot";
-constexpr const char* kLogRewriteName = "log.rewrite";
+constexpr const char* kSegmentPrefix = "log.";
+constexpr const char* kSnapshotName = "snapshot.meta";
+constexpr const char* kImagePrefix = "metadata.";
+constexpr const char* kImageTmpName = "metadata.tmp";
+constexpr const char* kImageRecvName = "metadata.recv";
 
 Result<void> storage_error() { return Result<void>::failure(Error::Storage); }
 
@@ -62,37 +63,6 @@ int ftruncate_retry(int fd, off_t size) {
   } while (rc < 0 && errno == EINTR);
   return rc;
 }
-
-class UniqueFd {
- public:
-  explicit UniqueFd(int fd = -1) : fd_(fd) {}
-  ~UniqueFd() { reset(); }
-
-  UniqueFd(const UniqueFd&) = delete;
-  UniqueFd& operator=(const UniqueFd&) = delete;
-  UniqueFd(UniqueFd&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
-  UniqueFd& operator=(UniqueFd&& other) noexcept {
-    if (this != &other) {
-      reset();
-      fd_ = other.fd_;
-      other.fd_ = -1;
-    }
-    return *this;
-  }
-
-  int get() const { return fd_; }
-  explicit operator bool() const { return fd_ >= 0; }
-
-  void reset() {
-    if (fd_ >= 0) {
-      ::close(fd_);
-      fd_ = -1;
-    }
-  }
-
- private:
-  int fd_;
-};
 
 bool fsync_directory_at(const std::filesystem::path& path) {
   UniqueFd fd{::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
@@ -240,16 +210,20 @@ bool read_u64(const std::uint8_t* data, std::size_t size, std::size_t offset, st
 }
 
 std::uint32_t crc32(const std::uint8_t* data, std::size_t size) {
+  static constexpr auto table = [] {
+    std::array<std::uint32_t, 256> out{};
+    for (std::uint32_t i = 0; i < 256; ++i) {
+      std::uint32_t c = i;
+      for (int bit = 0; bit < 8; ++bit) {
+        c = (c & 1u) != 0u ? (c >> 1) ^ 0xedb88320u : c >> 1;
+      }
+      out[i] = c;
+    }
+    return out;
+  }();
   std::uint32_t crc = 0xffffffffu;
   for (std::size_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    for (int bit = 0; bit < 8; ++bit) {
-      if ((crc & 1u) != 0u) {
-        crc = (crc >> 1) ^ 0xedb88320u;
-      } else {
-        crc >>= 1;
-      }
-    }
+    crc = table[(crc ^ data[i]) & 0xffu] ^ (crc >> 8);
   }
   return ~crc;
 }
@@ -491,34 +465,32 @@ std::optional<Membership> decode_membership(const std::string& bytes) {
   return Membership::joint_of(std::move(configs[0]), std::move(configs[1]));
 }
 
-std::optional<std::string> encode_snapshot(const Snapshot& snapshot) {
-  if (snapshot.meta.last_included.index == 0 || snapshot.meta.snapshot_id.empty() ||
-      snapshot.meta.snapshot_id.size() > kMaxSnapshotId ||
-      snapshot.data.size() > kMaxSnapshotDataBytes) {
+std::optional<std::string> encode_snapshot(const SnapshotInfo& info) {
+  const SnapshotMeta& meta = info.meta;
+  if (meta.last_included.index == 0 || meta.snapshot_id.empty() ||
+      meta.snapshot_id.size() > kMaxSnapshotId) {
     return std::nullopt;
   }
-  const std::string membership = snapshot.meta.membership.encode();
-  if (membership.size() > kMaxMetaBytes) {
+  const std::string membership = meta.membership.encode();
+  if (membership.size() > kMaxMetaBytes / 2) {
     return std::nullopt;
   }
   std::string out;
-  out.reserve(48 + snapshot.meta.snapshot_id.size() + membership.size() + snapshot.data.size());
   append_u32(out, kSnapshotMagic);
   append_u32(out, kVersion);
-  append_u64(out, snapshot.meta.last_included.index);
-  append_u64(out, snapshot.meta.last_included.term);
-  append_u64(out, snapshot.meta.last_included.node);
-  append_u32(out, static_cast<std::uint32_t>(snapshot.meta.snapshot_id.size()));
-  out.append(snapshot.meta.snapshot_id);
+  append_u64(out, meta.last_included.index);
+  append_u64(out, meta.last_included.term);
+  append_u64(out, meta.last_included.node);
+  append_u32(out, static_cast<std::uint32_t>(meta.snapshot_id.size()));
+  out.append(meta.snapshot_id);
   append_u32(out, static_cast<std::uint32_t>(membership.size()));
   out.append(membership);
-  append_u64(out, static_cast<std::uint64_t>(snapshot.data.size()));
-  out.append(snapshot.data);
+  append_u64(out, info.size);
   append_u32(out, crc32(out));
   return out;
 }
 
-std::optional<Snapshot> decode_snapshot(const std::string& bytes) {
+std::optional<SnapshotInfo> decode_snapshot(const std::string& bytes) {
   if (bytes.size() < 48) {
     return std::nullopt;
   }
@@ -547,35 +519,25 @@ std::optional<Snapshot> decode_snapshot(const std::string& bytes) {
   if (bytes.size() - offset < static_cast<std::size_t>(id_len) + 4) {
     return std::nullopt;
   }
-  Snapshot snapshot;
-  snapshot.meta.last_included = LogId{term, node, index};
-  snapshot.meta.snapshot_id.assign(bytes.data() + offset, id_len);
+  SnapshotInfo info;
+  info.meta.last_included = LogId{term, node, index};
+  info.meta.snapshot_id.assign(bytes.data() + offset, id_len);
   offset += id_len;
   std::uint32_t membership_len = 0;
-  if (!read_u32(data, bytes.size(), offset, membership_len) || membership_len > kMaxMetaBytes) {
+  if (!read_u32(data, bytes.size(), offset, membership_len)) {
     return std::nullopt;
   }
   offset += 4;
-  if (bytes.size() - offset < static_cast<std::size_t>(membership_len) + 8) {
+  if (bytes.size() - offset != static_cast<std::size_t>(membership_len) + 12) {
     return std::nullopt;
   }
-  const auto membership = Membership::decode(
-      std::string_view(bytes.data() + offset, membership_len));
+  const auto membership = Membership::decode(std::string_view(bytes.data() + offset, membership_len));
   if (!membership) {
     return std::nullopt;
   }
-  snapshot.meta.membership = *membership;
-  offset += membership_len;
-  std::uint64_t data_len = 0;
-  if (!read_u64(data, bytes.size(), offset, data_len) || data_len > kMaxSnapshotDataBytes) {
-    return std::nullopt;
-  }
-  offset += 8;
-  if (bytes.size() - offset != static_cast<std::size_t>(data_len) + 4) {
-    return std::nullopt;
-  }
-  snapshot.data.assign(bytes.data() + offset, static_cast<std::size_t>(data_len));
-  return snapshot;
+  info.meta.membership = *membership;
+  read_u64(data, bytes.size(), offset + membership_len, info.size);
+  return info;
 }
 
 std::optional<std::string> encode_record(const LogEntry& entry) {
@@ -648,22 +610,86 @@ bool decode_entry(const std::uint8_t* body, std::uint32_t body_len, LogEntry& en
   return true;
 }
 
+// Walks the records of one segment image and returns the end of the last whole
+// one. `visit(entry, offset)` returns false to reject the record. Only the last
+// segment may end in a torn record.
+template <typename Visit>
+std::optional<std::uint64_t> scan_segment(const std::string& image, bool last_segment, Visit visit) {
+  const auto* data = reinterpret_cast<const std::uint8_t*>(image.data());
+  std::uint64_t offset = kLogHeaderSize;
+  const auto torn = [&]() -> std::optional<std::uint64_t> {
+    return last_segment ? std::optional<std::uint64_t>(offset) : std::nullopt;
+  };
+  while (offset < image.size()) {
+    const std::uint64_t remaining = image.size() - offset;
+    if (remaining < kRecordFraming) {
+      return torn();
+    }
+    std::uint32_t body_len = 0;
+    std::uint32_t length_crc = 0;
+    read_u32(data, image.size(), offset, body_len);
+    read_u32(data, image.size(), offset + 4, length_crc);
+    // A length that no longer matches its checksum is not a torn append.
+    if (crc32(data + offset, 4) != length_crc) {
+      return std::nullopt;
+    }
+    const std::uint64_t need = kRecordFraming + static_cast<std::uint64_t>(body_len) + 4ull;
+    if (need > remaining) {
+      return torn();
+    }
+    const std::uint8_t* body = data + offset + kRecordFraming;
+    std::uint32_t stored = 0;
+    read_u32(data, image.size(), offset + kRecordFraming + body_len, stored);
+    if (crc32(body, body_len) != stored) {
+      return offset + need == image.size() ? torn() : std::nullopt;
+    }
+    LogEntry entry;
+    if (!decode_entry(body, body_len, entry) || !visit(std::move(entry), offset)) {
+      return std::nullopt;
+    }
+    offset += need;
+  }
+  return offset;
+}
+
+// Freeing the page cache of a large file takes about 300 ms per GiB, which
+// would stall the log writer, so replaced images are deleted on their own
+// thread. The pages go first: whoever closes the last descriptor pays nothing.
+void delete_in_background(std::vector<std::filesystem::path> paths) {
+  std::thread([paths = std::move(paths)] {
+    for (const std::filesystem::path& path : paths) {
+      if (const UniqueFd fd{::open(path.c_str(), O_RDONLY | O_CLOEXEC)}; fd) {
+        ::posix_fadvise(fd.get(), 0, 0, POSIX_FADV_DONTNEED);
+      }
+      ::unlink(path.c_str());
+    }
+  }).detach();
+}
+
+std::optional<std::string> read_whole_file(const std::filesystem::path& path) {
+  UniqueFd fd{::open(path.c_str(), O_RDONLY | O_CLOEXEC)};
+  struct stat st {};
+  if (!fd || ::fstat(fd.get(), &st) != 0 || st.st_size < 0) {
+    return std::nullopt;
+  }
+  std::string bytes(static_cast<std::size_t>(st.st_size), '\0');
+  if (!pread_all(fd.get(), bytes.data(), bytes.size(), 0)) {
+    return std::nullopt;
+  }
+  return bytes;
+}
+
 }  // namespace
 
-FileLogStorage::FileLogStorage(std::filesystem::path directory) {
+FileLogStorage::FileLogStorage(std::filesystem::path directory, std::uint64_t segment_bytes)
+    : segment_bytes_(segment_bytes) {
   if (!open_directory(std::move(directory))) {
     failed_ = true;
     return;
   }
   // Check the snapshot before torn-tail recovery. A corrupt image must not
   // truncate the log on the way to reporting the failure.
-  const Result<std::optional<Snapshot>> snapshot = load_snapshot();
-  if (!snapshot.ok()) {
-    failed_ = true;
-    fsync_retry(dir_fd_);
-    return;
-  }
-  if (!open_log() || fsync_retry(dir_fd_) != 0) {
+  if (!load_snapshot().ok() || !drop_stale_images(false) || !recover_log() || fsync_retry(dir_fd_) != 0) {
     failed_ = true;
   }
 }
@@ -713,145 +739,150 @@ bool FileLogStorage::open_directory(std::filesystem::path directory) {
   }
   ::unlink((directory_ / "vote.tmp").c_str());
   ::unlink((directory_ / "membership.tmp").c_str());
-  ::unlink((directory_ / "snapshot.tmp").c_str());
-  ::unlink((directory_ / kLogRewriteName).c_str());
+  ::unlink((directory_ / "snapshot.meta.tmp").c_str());
+  ::unlink((directory_ / kImageTmpName).c_str());
+  ::unlink((directory_ / kImageRecvName).c_str());
   return true;
 }
 
-bool FileLogStorage::open_log() {
-  const auto path = directory_ / kLogName;
-  log_fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-  if (log_fd_ < 0) {
-    return false;
-  }
-  return recover_log();
-}
-
-bool FileLogStorage::write_log_header() {
-  std::string header;
-  header.reserve(static_cast<std::size_t>(kLogHeaderSize));
-  append_u32(header, kLogMagic);
-  append_u32(header, kVersion);
-  if (ftruncate_retry(log_fd_, 0) != 0 || !pwrite_all(log_fd_, header.data(), header.size(), 0) ||
-      fsync_retry(log_fd_) != 0) {
-    return false;
-  }
-  log_.clear();
-  offsets_.clear();
-  end_offset_ = kLogHeaderSize;
-  return true;
+std::filesystem::path FileLogStorage::segment_path(LogIndex first) const {
+  return directory_ / (kSegmentPrefix + std::to_string(first));
 }
 
 bool FileLogStorage::recover_log() {
-  struct stat st {};
-  if (::fstat(log_fd_, &st) != 0 || st.st_size < 0) {
+  std::error_code ec;
+  if (std::filesystem::exists(directory_ / kLogName, ec) || ec) {
     return false;
   }
-  const auto file_size = static_cast<std::uint64_t>(st.st_size);
-  if (file_size < kLogHeaderSize) {
-    // A crash while creating the file leaves a short header. The log never
-    // held a complete record, so rewrite an empty one.
-    return write_log_header();
+  std::vector<LogIndex> firsts;
+  const std::string prefix = kSegmentPrefix;
+  for (std::filesystem::directory_iterator it(directory_, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (!name.starts_with(prefix)) {
+      continue;
+    }
+    LogIndex first = 0;
+    const char* from = name.data() + prefix.size();
+    const char* to = name.data() + name.size();
+    const auto parsed = std::from_chars(from, to, first);
+    if (parsed.ec == std::errc() && parsed.ptr == to && first != 0) {
+      firsts.push_back(first);
+    }
   }
+  if (ec) {
+    return false;
+  }
+  std::sort(firsts.begin(), firsts.end());
 
-  std::uint8_t header[kLogHeaderSize];
-  if (!pread_all(log_fd_, header, sizeof header, 0)) {
-    return false;
-  }
-  std::uint32_t magic = 0;
-  std::uint32_t version = 0;
-  if (!read_u32(header, sizeof header, 0, magic) || !read_u32(header, sizeof header, 4, version) ||
-      magic != kLogMagic || version != kVersion) {
-    return false;
-  }
-
-  std::vector<LogEntry> entries;
-  std::vector<std::uint64_t> offsets;
-  std::uint64_t offset = kLogHeaderSize;
-  bool torn_tail = false;
-  while (offset < file_size) {
-    const std::uint64_t remaining = file_size - offset;
-    if (remaining < kRecordFraming) {
-      // Not enough bytes for an authenticated length. The final write stopped
-      // before its framing was complete.
-      torn_tail = true;
-      break;
-    }
-    std::uint8_t len_bytes[4];
-    std::uint8_t length_crc_bytes[4];
-    if (!pread_all(log_fd_, len_bytes, sizeof len_bytes, offset) ||
-        !pread_all(log_fd_, length_crc_bytes, sizeof length_crc_bytes, offset + 4)) {
+  std::uint64_t torn_at = 0;
+  for (std::size_t i = 0; i < firsts.size(); ++i) {
+    const bool last = i + 1 == firsts.size();
+    const std::optional<std::string> image = read_whole_file(segment_path(firsts[i]));
+    if (!image) {
       return false;
     }
-    std::uint32_t body_len = 0;
-    std::uint32_t length_crc = 0;
-    if (!read_u32(len_bytes, sizeof len_bytes, 0, body_len) ||
-        !read_u32(length_crc_bytes, sizeof length_crc_bytes, 0, length_crc)) {
-      return false;
-    }
-    if (crc32(len_bytes, sizeof len_bytes) != length_crc) {
-      // The length no longer matches its checksum, so this is not a torn
-      // append. Leave every later record on disk.
-      return false;
-    }
-    const std::uint64_t need = kRecordFraming + static_cast<std::uint64_t>(body_len) + 4ull;
-    if (need > remaining) {
-      // The length is authentic and the body runs past EOF: an incomplete
-      // final write, with no intact record hidden behind it.
-      torn_tail = true;
-      break;
-    }
-    std::vector<std::uint8_t> body;
-    try {
-      body.resize(body_len);
-    } catch (const std::bad_alloc&) {
-      return false;
-    }
-    std::uint8_t crc_bytes[4];
-    if (!pread_all(log_fd_, body.data(), body.size(), offset + kRecordFraming) ||
-        !pread_all(log_fd_, crc_bytes, sizeof crc_bytes, offset + kRecordFraming + body_len)) {
-      return false;
-    }
-    std::uint32_t stored_crc = 0;
-    if (!read_u32(crc_bytes, sizeof crc_bytes, 0, stored_crc)) {
-      return false;
-    }
-    const bool last = offset + need == file_size;
-    if (crc32(body.data(), body.size()) != stored_crc) {
-      if (!last) {
+    if (image->size() < kLogHeaderSize) {
+      // A crash while creating the segment. It never held a record.
+      if (!last || ::unlink(segment_path(firsts[i]).c_str()) != 0) {
         return false;
       }
-      // A checksum mismatch on the last record is a torn or corrupted tail.
-      torn_tail = true;
       break;
     }
-    LogEntry entry;
-    if (!decode_entry(body.data(), body_len, entry)) {
+    const auto* data = reinterpret_cast<const std::uint8_t*>(image->data());
+    std::uint32_t magic = 0;
+    std::uint32_t version = 0;
+    std::uint32_t stored = 0;
+    Segment segment;
+    read_u32(data, image->size(), 0, magic);
+    read_u32(data, image->size(), 4, version);
+    read_u64(data, image->size(), 8, segment.first);
+    read_u64(data, image->size(), 16, segment.prev.term);
+    read_u64(data, image->size(), 24, segment.prev.node);
+    read_u64(data, image->size(), 32, segment.prev.index);
+    read_u32(data, image->size(), 40, stored);
+    if (magic != kLogMagic || version != kLogVersion || crc32(data, 40) != stored ||
+        segment.first != firsts[i] || segment.prev.index + 1 != segment.first ||
+        (i != 0 && segment.prev != last_)) {
       return false;
     }
-    // A purged log starts at last_included + 1. Records after that stay contiguous.
-    if (entry.id.index == 0) {
+    last_ = segment.prev;
+    const auto end = scan_segment(*image, last, [this](LogEntry entry, std::uint64_t) {
+      if (entry.id.index != last_.index + 1) {
+        return false;
+      }
+      last_ = entry.id;
+      return true;
+    });
+    if (!end) {
       return false;
     }
-    if (!entries.empty() && entry.id.index != entries.back().id.index + 1) {
-      return false;
-    }
-    offsets.push_back(offset);
-    entries.push_back(std::move(entry));
-    offset += need;
+    segments_.push_back(segment);
+    end_offset_ = *end;
+    torn_at = *end < image->size() ? *end : 0;
   }
 
-  if (torn_tail) {
-    if (offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max()) ||
-        ftruncate_retry(log_fd_, static_cast<off_t>(offset)) != 0 || fsync_retry(log_fd_) != 0) {
-      return false;
-    }
+  if (segments_.empty()) {
+    compacted_through_ = snapshot_ ? snapshot_->meta.last_included.index : 0;
+    return true;
   }
+  compacted_through_ = segments_.front().prev.index;
+  if (!open_last_segment()) {
+    return false;
+  }
+  return torn_at == 0 ||
+         (ftruncate_retry(log_fd_, static_cast<off_t>(torn_at)) == 0 && fsync_retry(log_fd_) == 0);
+}
 
-  log_ = std::move(entries);
-  offsets_ = std::move(offsets);
-  end_offset_ = offset;
+bool FileLogStorage::open_last_segment() {
+  if (log_fd_ >= 0) {
+    ::close(log_fd_);
+  }
+  log_fd_ = ::open(segment_path(segments_.back().first).c_str(), O_RDWR | O_CLOEXEC);
+  return log_fd_ >= 0;
+}
+
+bool FileLogStorage::new_segment(const LogId& prev) {
+  const Segment segment{prev.index + 1, prev};
+  std::string header;
+  append_u32(header, kLogMagic);
+  append_u32(header, kLogVersion);
+  append_u64(header, segment.first);
+  append_u64(header, prev.term);
+  append_u64(header, prev.node);
+  append_u64(header, prev.index);
+  append_u32(header, crc32(header));
+  UniqueFd fd{::open(segment_path(segment.first).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
+  if (!fd || !write_all(fd.get(), header.data(), header.size()) || fsync_retry(fd.get()) != 0 ||
+      fsync_retry(dir_fd_) != 0) {
+    return false;
+  }
+  segments_.push_back(segment);
+  last_ = prev;
+  end_offset_ = header.size();
+  return open_last_segment();
+}
+
+bool FileLogStorage::drop_segment(bool newest) {
+  const std::size_t at = newest ? segments_.size() - 1 : 0;
+  if (::unlink(segment_path(segments_[at].first).c_str()) != 0) {
+    return false;
+  }
+  segments_.erase(segments_.begin() + static_cast<std::ptrdiff_t>(at));
   return true;
+}
+
+bool FileLogStorage::drop_all_segments() {
+  while (!segments_.empty()) {
+    if (!drop_segment(true)) {
+      return false;
+    }
+  }
+  if (log_fd_ >= 0) {
+    ::close(log_fd_);
+    log_fd_ = -1;
+  }
+  end_offset_ = 0;
+  return fsync_retry(dir_fd_) == 0;
 }
 
 Result<void> FileLogStorage::write_atomic(const char* name, const std::string& bytes) {
@@ -948,16 +979,13 @@ Result<std::optional<Membership>> FileLogStorage::load_membership() {
 }
 
 Result<void> FileLogStorage::append(const std::vector<LogEntry>& entries) {
-  if (failed_ || log_fd_ < 0 || end_offset_ < kLogHeaderSize) {
+  if (failed_) {
     return storage_error();
   }
   if (entries.empty()) {
     return Result<void>::success();
   }
-  const LogIndex base = log_.empty() ? compacted_through_ + 1 : log_.back().id.index + 1;
-  if (entries.front().id.index != base) {
-    return storage_error();
-  }
+  const LogIndex base = (segments_.empty() ? std::max(last_.index, compacted_through_) : last_.index) + 1;
   for (std::size_t i = 0; i < entries.size(); ++i) {
     if (entries[i].id.index != base + static_cast<LogIndex>(i)) {
       return storage_error();
@@ -965,81 +993,96 @@ Result<void> FileLogStorage::append(const std::vector<LogEntry>& entries) {
   }
 
   std::string buffer;
-  std::vector<std::uint64_t> new_offsets;
-  new_offsets.reserve(entries.size());
-  std::uint64_t cursor = end_offset_;
   for (const LogEntry& entry : entries) {
     auto encoded = encode_record(entry);
     if (!encoded) {
       return storage_error();
     }
-    if (encoded->size() > std::numeric_limits<std::uint64_t>::max() - cursor) {
-      return storage_error();
-    }
-    new_offsets.push_back(cursor);
-    cursor += encoded->size();
     buffer.append(*encoded);
   }
 
-  auto rollback = [this]() {
-    if (end_offset_ > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max()) ||
-        ftruncate_retry(log_fd_, static_cast<off_t>(end_offset_)) != 0 ||
-        fsync_retry(log_fd_) != 0) {
-      failed_ = true;
+  if (segments_.empty() || (end_offset_ >= segment_bytes_ && last_.index >= segments_.back().first)) {
+    LogId prev = last_;
+    if (prev.index != base - 1) {
+      prev = LogId{0, 0, base - 1};
+      if (snapshot_ && snapshot_->meta.last_included.index == base - 1) {
+        prev = snapshot_->meta.last_included;
+      }
     }
-  };
-  if (!pwrite_all(log_fd_, buffer.data(), buffer.size(), end_offset_)) {
-    rollback();
-    return storage_error();
+    if (!new_segment(prev)) {
+      failed_ = true;
+      return storage_error();
+    }
   }
   // Success means the new records survive a crash.
-  if (fsync_retry(log_fd_) != 0) {
-    rollback();
+  if (!pwrite_all(log_fd_, buffer.data(), buffer.size(), end_offset_) || fsync_retry(log_fd_) != 0) {
+    if (ftruncate_retry(log_fd_, static_cast<off_t>(end_offset_)) != 0 || fsync_retry(log_fd_) != 0) {
+      failed_ = true;
+    }
     return storage_error();
   }
-  log_.insert(log_.end(), entries.begin(), entries.end());
-  offsets_.insert(offsets_.end(), new_offsets.begin(), new_offsets.end());
-  end_offset_ = cursor;
+  end_offset_ += buffer.size();
+  last_ = entries.back().id;
   return Result<void>::success();
 }
 
 Result<void> FileLogStorage::truncate_from(LogIndex index) {
-  if (failed_ || log_fd_ < 0 || end_offset_ < kLogHeaderSize) {
+  if (failed_) {
     return storage_error();
   }
-  // Index 0 drops every log record and leaves the snapshot file alone.
-  if (index != 0 && index <= compacted_through_) {
+  // Index 0 drops every log record and leaves the snapshot alone. Any other
+  // index must not cut into the committed prefix the snapshot represents.
+  const LogIndex covered = snapshot_ ? snapshot_->meta.last_included.index : 0;
+  if (index != 0 && index <= std::max(covered, compacted_through_)) {
     return storage_error();
   }
-  if (index != 0 && (log_.empty() || index > log_.back().id.index)) {
+  if (segments_.empty() || index > last_.index) {
     return Result<void>::success();
   }
-  std::size_t keep = 0;
-  std::uint64_t new_end = kLogHeaderSize;
-  if (index != 0 && !log_.empty() && index > log_.front().id.index) {
-    keep = static_cast<std::size_t>(index - log_.front().id.index);
-    new_end = offsets_[keep];
-  }
-  if (new_end < kLogHeaderSize || new_end > end_offset_) {
-    return storage_error();
-  }
-  if (new_end == end_offset_ && keep == log_.size()) {
-    return Result<void>::success();
-  }
-  if (new_end > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max()) ||
-      ftruncate_retry(log_fd_, static_cast<off_t>(new_end)) != 0) {
-    return storage_error();
-  }
-  log_.resize(keep);
-  offsets_.resize(keep);
-  end_offset_ = new_end;
-  if (fsync_retry(log_fd_) != 0) {
-    // The suffix is gone in this process, but it may come back after a crash.
-    // A later truncate of the same index would see an empty suffix and return
-    // success without another fsync, so the handle must not stay usable.
+  // A failure part way through leaves this object's view behind the files.
+  const auto fail = [this] {
     failed_ = true;
     return storage_error();
+  };
+  if (index < segments_.front().first) {
+    last_ = {};
+    return drop_all_segments() ? Result<void>::success() : fail();
   }
+  bool dropped = false;
+  while (segments_.back().first > index) {
+    if (!drop_segment(true)) {
+      return fail();
+    }
+    dropped = true;
+  }
+  if (dropped && (fsync_retry(dir_fd_) != 0 || !open_last_segment())) {
+    return fail();
+  }
+  const std::optional<std::string> image = read_whole_file(segment_path(segments_.back().first));
+  if (!image) {
+    return fail();
+  }
+  LogId kept = segments_.back().prev;
+  std::uint64_t cut = 0;
+  const auto end = scan_segment(*image, false, [&](LogEntry entry, std::uint64_t offset) {
+    if (entry.id.index < index) {
+      kept = entry.id;
+    } else if (entry.id.index == index) {
+      cut = offset;
+    }
+    return true;
+  });
+  if (!end) {
+    return fail();
+  }
+  if (cut == 0) {
+    cut = *end;
+  }
+  if (ftruncate_retry(log_fd_, static_cast<off_t>(cut)) != 0 || fsync_retry(log_fd_) != 0) {
+    return fail();
+  }
+  last_ = kept;
+  end_offset_ = cut;
   return Result<void>::success();
 }
 
@@ -1047,156 +1090,213 @@ Result<std::vector<LogEntry>> FileLogStorage::read(LogIndex from, LogIndex to) {
   if (failed_) {
     return Result<std::vector<LogEntry>>::failure(Error::Storage);
   }
-  if (from == 0 || from > to || log_.empty() || from > log_.back().id.index) {
-    return Result<std::vector<LogEntry>>::success({});
-  }
-  const LogIndex first = log_.front().id.index;
-  const LogIndex start = std::max(from, first);
-  const LogIndex last = std::min(to, log_.back().id.index);
-  if (start > last) {
-    return Result<std::vector<LogEntry>>::success({});
-  }
   std::vector<LogEntry> out;
-  out.reserve(static_cast<std::size_t>(last - start + 1));
-  for (LogIndex i = start; i <= last; ++i) {
-    out.push_back(log_[static_cast<std::size_t>(i - first)]);
+  if (from == 0 || from > to) {
+    return Result<std::vector<LogEntry>>::success(std::move(out));
+  }
+  for (std::size_t i = 0; i < segments_.size(); ++i) {
+    const bool last = i + 1 == segments_.size();
+    if (segments_[i].first > to || (!last && segments_[i + 1].first <= from)) {
+      continue;
+    }
+    const std::optional<std::string> image = read_whole_file(segment_path(segments_[i].first));
+    if (!image || !scan_segment(*image, last, [&](LogEntry entry, std::uint64_t) {
+          if (entry.id.index >= from && entry.id.index <= to) {
+            out.push_back(std::move(entry));
+          }
+          return true;
+        })) {
+      return Result<std::vector<LogEntry>>::failure(Error::Storage);
+    }
   }
   return Result<std::vector<LogEntry>>::success(std::move(out));
 }
 
-bool FileLogStorage::snapshot_acceptable(const Snapshot& snapshot) const {
-  if (snapshot.meta.last_included.index == 0 || snapshot.meta.snapshot_id.empty()) {
+bool FileLogStorage::snapshot_acceptable(const SnapshotInfo& info) const {
+  if (info.meta.last_included.index == 0 || info.meta.snapshot_id.empty()) {
     return false;
   }
-  if (snapshot_ && snapshot.meta.last_included.index < snapshot_->meta.last_included.index) {
+  if (!snapshot_) {
+    return true;
+  }
+  const LogId& current = snapshot_->meta.last_included;
+  return info.meta.last_included.index > current.index || info.meta.last_included == current;
+}
+
+std::filesystem::path FileLogStorage::image_path(LogIndex index) const {
+  return directory_ / (kImagePrefix + std::to_string(index));
+}
+
+bool FileLogStorage::drop_stale_images(bool background) {
+  const std::filesystem::path current =
+      snapshot_ ? image_path(snapshot_->meta.last_included.index) : std::filesystem::path();
+  const std::string prefix = kImagePrefix;
+  std::error_code ec;
+  std::vector<std::filesystem::path> stale;
+  for (std::filesystem::directory_iterator it(directory_, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name.starts_with(prefix) && name != kImageTmpName && name != kImageRecvName &&
+        it->path() != current) {
+      stale.push_back(it->path());
+    }
+  }
+  if (ec) {
     return false;
   }
-  if (snapshot_ && snapshot.meta.last_included.index == snapshot_->meta.last_included.index &&
-      snapshot.meta.last_included != snapshot_->meta.last_included) {
-    return false;
+  if (background) {
+    if (!stale.empty()) {
+      delete_in_background(std::move(stale));
+    }
+    return true;
+  }
+  for (const std::filesystem::path& path : stale) {
+    if (::unlink(path.c_str()) != 0) {
+      return false;
+    }
   }
   return true;
 }
 
-Result<void> FileLogStorage::save_snapshot(const Snapshot& snapshot) {
-  if (failed_) {
+Result<UniqueFd> FileLogStorage::create_snapshot() {
+  UniqueFd fd{::open((directory_ / kImageTmpName).c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
+  if (failed_ || !fd) {
+    return Result<UniqueFd>::failure(Error::Storage);
+  }
+  return Result<UniqueFd>::success(std::move(fd));
+}
+
+Result<UniqueFd> FileLogStorage::pending_snapshot() {
+  UniqueFd fd{::open((directory_ / kImageTmpName).c_str(), O_RDONLY | O_CLOEXEC)};
+  if (failed_ || !fd) {
+    return Result<UniqueFd>::failure(Error::Storage);
+  }
+  return Result<UniqueFd>::success(std::move(fd));
+}
+
+void FileLogStorage::discard_snapshot() { ::unlink((directory_ / kImageTmpName).c_str()); }
+
+Result<void> FileLogStorage::write_snapshot_chunk(std::uint64_t offset, std::string_view data) {
+  if (offset == 0) {
+    received_ = UniqueFd(
+        ::open((directory_ / kImageRecvName).c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644));
+  }
+  if (failed_ || !received_ || !pwrite_all(received_.get(), data.data(), data.size(), offset)) {
+    // adopt_snapshot refuses a transfer that lost a chunk.
+    received_.reset();
     return storage_error();
   }
-  if (!snapshot_acceptable(snapshot)) {
-    return storage_error();
-  }
-  const std::optional<std::string> encoded = encode_snapshot(snapshot);
-  if (!encoded) {
-    return storage_error();
-  }
-  const Result<void> written = write_atomic(kSnapshotName, *encoded);
-  if (!written.ok()) {
-    return written;
-  }
-  snapshot_ = snapshot;
-  compacted_through_ = snapshot.meta.last_included.index;
   return Result<void>::success();
 }
 
-Result<std::optional<Snapshot>> FileLogStorage::load_snapshot() {
-  if (failed_ || dir_fd_ < 0) {
-    return Result<std::optional<Snapshot>>::failure(Error::Storage);
-  }
-  auto loaded = read_file(kSnapshotName, kMaxSnapshotFile);
-  if (!loaded.ok()) {
-    return Result<std::optional<Snapshot>>::failure(loaded.error());
-  }
-  if (!loaded.value().has_value()) {
-    if (snapshot_) {
-      return Result<std::optional<Snapshot>>::failure(Error::Storage);
-    }
-    return Result<std::optional<Snapshot>>::success(std::nullopt);
-  }
-  std::optional<Snapshot> decoded = decode_snapshot(*loaded.value());
-  if (!decoded || !snapshot_acceptable(*decoded)) {
-    return Result<std::optional<Snapshot>>::failure(Error::Storage);
-  }
-  snapshot_ = std::move(*decoded);
-  compacted_through_ = std::max(compacted_through_, snapshot_->meta.last_included.index);
-  return Result<std::optional<Snapshot>>::success(snapshot_);
-}
-
-bool FileLogStorage::rewrite_log(const std::vector<LogEntry>& entries) {
-  const auto temporary = directory_ / kLogRewriteName;
-  UniqueFd fd{::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
-  if (!fd) {
-    return false;
-  }
-  std::string image;
-  append_u32(image, kLogMagic);
-  append_u32(image, kVersion);
-  std::vector<std::uint64_t> offsets;
-  offsets.reserve(entries.size());
-  std::uint64_t cursor = kLogHeaderSize;
-  for (const LogEntry& entry : entries) {
-    auto encoded = encode_record(entry);
-    if (!encoded || encoded->size() > std::numeric_limits<std::uint64_t>::max() - cursor) {
-      fd.reset();
-      ::unlink(temporary.c_str());
-      return false;
-    }
-    offsets.push_back(cursor);
-    cursor += encoded->size();
-    image.append(*encoded);
-  }
-  if (!write_all(fd.get(), image.data(), image.size()) || fsync_retry(fd.get()) != 0) {
-    fd.reset();
-    ::unlink(temporary.c_str());
-    return false;
-  }
-  fd.reset();
-  const auto destination = directory_ / kLogName;
-  if (::rename(temporary.c_str(), destination.c_str()) != 0) {
-    ::unlink(temporary.c_str());
-    return false;
-  }
-  if (fsync_retry(dir_fd_) != 0) {
-    // The new name may already be visible. Refuse further use; a restart
-    // loads whichever log the directory entry points at.
-    failed_ = true;
-    return false;
-  }
-  if (log_fd_ >= 0) {
-    ::close(log_fd_);
-    log_fd_ = -1;
-  }
-  log_fd_ = ::open(destination.c_str(), O_RDWR | O_CLOEXEC);
-  if (log_fd_ < 0) {
-    failed_ = true;
-    return false;
-  }
-  log_ = entries;
-  offsets_ = std::move(offsets);
-  end_offset_ = cursor;
-  return true;
-}
-
-Result<void> FileLogStorage::purge_through(LogIndex index) {
-  if (failed_ || log_fd_ < 0 || end_offset_ < kLogHeaderSize) {
+Result<void> FileLogStorage::adopt_snapshot(const SnapshotInfo& info, bool received) {
+  const std::optional<std::string> encoded = encode_snapshot(info);
+  if (failed_ || !encoded || !snapshot_acceptable(info)) {
     return storage_error();
   }
-  if (!snapshot_ || index != snapshot_->meta.last_included.index) {
-    return storage_error();
-  }
-  std::vector<LogEntry> kept;
-  kept.reserve(log_.size());
-  for (const LogEntry& entry : log_) {
-    if (entry.id.index > index) {
-      kept.push_back(entry);
+  const std::filesystem::path written = directory_ / (received ? kImageRecvName : kImageTmpName);
+  if (received) {
+    if (!received_) {
+      return storage_error();
     }
+    received_.reset();
   }
-  if (kept.size() != log_.size()) {
-    if (!rewrite_log(kept)) {
+  {
+    UniqueFd fd{::open(written.c_str(), O_RDONLY | O_CLOEXEC)};
+    struct stat st {};
+    if (!fd || ::fstat(fd.get(), &st) != 0 || static_cast<std::uint64_t>(st.st_size) != info.size ||
+        fsync_retry(fd.get()) != 0) {
       return storage_error();
     }
   }
-  compacted_through_ = index;
+  const std::filesystem::path image = image_path(info.meta.last_included.index);
+  if (::rename(written.c_str(), image.c_str()) != 0 || fsync_retry(dir_fd_) != 0) {
+    return storage_error();
+  }
+  const Result<void> replaced = write_atomic(kSnapshotName, *encoded);
+  if (!replaced.ok()) {
+    return replaced;
+  }
+  snapshot_ = info;
+  return drop_stale_images(true) ? Result<void>::success() : storage_error();
+}
+
+Result<std::optional<SnapshotInfo>> FileLogStorage::load_snapshot() {
+  using Loaded = Result<std::optional<SnapshotInfo>>;
+  if (failed_ || dir_fd_ < 0) {
+    return Loaded::failure(Error::Storage);
+  }
+  auto bytes = read_file(kSnapshotName, kMaxMetaBytes);
+  if (!bytes.ok()) {
+    return Loaded::failure(bytes.error());
+  }
+  if (!bytes.value().has_value()) {
+    return snapshot_ ? Loaded::failure(Error::Storage) : Loaded::success(std::nullopt);
+  }
+  std::optional<SnapshotInfo> decoded = decode_snapshot(*bytes.value());
+  if (!decoded || !snapshot_acceptable(*decoded)) {
+    return Loaded::failure(Error::Storage);
+  }
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(image_path(decoded->meta.last_included.index), ec);
+  if (ec || size != decoded->size) {
+    return Loaded::failure(Error::Storage);
+  }
+  snapshot_ = std::move(*decoded);
+  return Loaded::success(snapshot_);
+}
+
+Result<UniqueFd> FileLogStorage::open_snapshot(LogIndex index) {
+  UniqueFd fd{::open(image_path(index).c_str(), O_RDONLY | O_CLOEXEC)};
+  if (failed_ || !fd) {
+    return Result<UniqueFd>::failure(Error::Storage);
+  }
+  return Result<UniqueFd>::success(std::move(fd));
+}
+
+Result<void> FileLogStorage::purge_through(LogIndex index) {
+  // The purge point stays inside the snapshot and never moves back.
+  if (failed_ || !snapshot_ || index > snapshot_->meta.last_included.index || index < compacted_through_) {
+    return storage_error();
+  }
+  compacted_through_ = std::max(compacted_through_, index);
+  if (segments_.empty()) {
+    return Result<void>::success();
+  }
+  if (last_.index <= index) {
+    return drop_all_segments() ? Result<void>::success() : storage_error();
+  }
+  bool dropped = false;
+  while (segments_.size() > 1 && segments_[1].first <= index + 1) {
+    if (!drop_segment(false)) {
+      return storage_error();
+    }
+    dropped = true;
+  }
+  if (dropped && fsync_retry(dir_fd_) != 0) {
+    return storage_error();
+  }
   return Result<void>::success();
+}
+
+Result<void> FileLogStorage::reset_log(const LogId& prev) {
+  // Newest first: a crash part way leaves a prefix that does not join the
+  // snapshot, which recovery discards.
+  if (failed_ || !drop_all_segments() || !new_segment(prev)) {
+    failed_ = true;
+    return storage_error();
+  }
+  compacted_through_ = prev.index;
+  return Result<void>::success();
+}
+
+Result<LogId> FileLogStorage::log_start() {
+  if (failed_) {
+    return Result<LogId>::failure(Error::Storage);
+  }
+  if (!segments_.empty()) {
+    return Result<LogId>::success(segments_.front().prev);
+  }
+  return Result<LogId>::success(compacted_through_ != 0 && last_.index == compacted_through_ ? last_ : LogId{});
 }
 
 }  // namespace nextfs::raft

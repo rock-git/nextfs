@@ -13,7 +13,9 @@ Included:
 
 - Leader election with PreVote (enabled by default)
 - AppendEntries replication, including conflict truncation that deletes only the divergent suffix
-- Commit when a commit quorum of every voter config has an entry from the current leader
+- Commit when a commit quorum of every voter config has an entry from the current leader; a leader that hears from no commit quorum for `election_timeout_min` ticks steps down without raising the term
+- One AppendEntries batch (or snapshot chunk) in flight per peer, resent after a heartbeat interval without a reply
+- Segmented logs, and an optional log writer thread (`LogWriter`): the leader counts itself by what is on disk and a follower acknowledges only that
 - Persistence of the vote, the membership (including its quorum), the log, and the latest snapshot (`MemoryLogStorage` or `FileLogStorage`), and recovery after the node object is rebuilt
 - Flexible quorums. The default for every voter config is a majority, `floor(n / 2) + 1`, used for both elections and commits. A config may instead name an election quorum and a commit quorum, as long as every election quorum intersects every commit quorum
 - Voter-set changes through joint consensus: a joint config is committed, then the uniform target. Each side uses its own quorum definition
@@ -87,7 +89,7 @@ While a transfer is in flight the leader rejects client writes, membership chang
 
 Catch-up uses the existing `AppendEntries` and `InstallSnapshot` path. There is no second heartbeat. When the target's match index reaches the leader's last index, the leader sends `TimeoutNow`. The target campaigns immediately, without PreVote, only if `TimeoutNow` names the committed vote it already follows and its log is at least that last index. A repeat does not bump the term again. Learners ignore `TimeoutNow` and still do not vote. The RequestVote carries `leadership_transfer_from`, and voters grant it during a valid lease only when that vote is the leader they follow. A transfer authorized by any other leader is an ordinary vote and the lease still rejects it.
 
-The leader waits `election_timeout_min` ticks for the target to catch up. If the target is still behind, `poll_leader_transfer` returns `Error::TransferFailed` and no `TimeoutNow` is required for that failure. The first time the target matches, the election gets another `election_timeout_min` ticks. If the target has not become leader by then, or another node becomes the committed leader first, the poll returns `Error::TransferFailed`. Time is ticks, not a wall clock. `heartbeat_interval`, `election_timeout_min`, `election_timeout_max`, and `snapshot_threshold` are unchanged. The default snapshot threshold stays 0.
+The leader waits `election_timeout_min` ticks for the target to catch up. If the target is still behind, `poll_leader_transfer` returns `Error::TransferFailed` and no `TimeoutNow` is required for that failure. The first time the target matches, the election gets another `election_timeout_min` ticks. If the target has not become leader by then, or another node becomes the committed leader first, the poll returns `Error::TransferFailed`. Time is ticks, not a wall clock. `heartbeat_interval`, `election_timeout_min`, and `election_timeout_max` are unchanged.
 
 ```cpp
 node.transfer_leader(2);
@@ -97,13 +99,13 @@ const auto handed = node.poll_leader_transfer();
 
 ## Multiple Raft groups
 
-A group is one independent Raft. It has its own membership, log, vote, snapshot, commit index, state machine, and leader. Groups do not share a log or a commit index. `tick` on one group does not move another's election timer, and a message or snapshot for one group is never applied to another. `snapshot_threshold` still defaults to 0, so a group does not compact unless its own config opts in.
+A group is one independent Raft. It has its own membership, log, vote, snapshot, commit index, state machine, and leader. Groups do not share a log or a commit index. `tick` on one group does not move another's election timer, and a message or snapshot for one group is never applied to another. A group compacts only when its owner takes a snapshot.
 
 `RaftNode`'s constructor takes an optional group id. Omitting it leaves the node in group 0, and outbound envelopes keep `Envelope::group` at 0. A caller that needs one group keeps constructing `RaftNode` as before.
 
 `RaftGroups` hosts several of those nodes for one node id. `add` takes that group's config, log storage, and state machine. The storage and the state machine must be non-null and not already held by another group on the host. The id and those pointers are reserved before the node restores, so a state-machine callback during recovery cannot take the same id or the same resources. `find` stays empty for that id until `add` returns, and a failed open releases the reservation. `tick` advances every ready group in ascending group id, each on its own timer. `on_message` delivers an envelope to the group it names when `to` is this node. Any other destination, a group the host does not run, or a group that is still opening, is dropped. The node checks the group again before the engine sees the payload.
 
-`FileLogStorage::open_group(root, id)` creates `root/groups/<id>/` and stores `vote`, `membership`, `log`, and `snapshot` there. `<id>` is the decimal group id. Two groups never share a log file, and those files are not written into `root` itself. The single-group `FileLogStorage(directory)` constructor is unchanged: its files stay directly in `directory`. `MemoryGroupStore::open(id)` returns one `MemoryLogStorage` for that group and the same instance if it is opened again. Restarting a group opens the same directory, or the same in-memory log, and rebuilds a `RaftNode` from it.
+`FileLogStorage::open_group(root, id)` creates `root/groups/<id>/` and stores `vote`, `membership`, `log.<first>`, `snapshot.meta`, and `metadata.<index>` there. `<id>` is the decimal group id. Two groups never share a log file, and those files are not written into `root` itself. The single-group `FileLogStorage(directory)` constructor is unchanged: its files stay directly in `directory`. `MemoryGroupStore::open(id)` returns one `MemoryLogStorage` for that group and the same instance if it is opened again. Restarting a group opens the same directory, or the same in-memory log, and rebuilds a `RaftNode` from it.
 
 This is the primitive for running more than one group in a process. It does not place keys onto groups or commit a transaction across groups.
 
@@ -136,15 +138,17 @@ A follower accepts AppendEntries only after it accepts the leader's vote. If `pr
 
 ## Snapshots
 
-A snapshot is applied state only. Its meta is the last included log id `(index, term, node)`, the effective membership at that index (one uniform config or a joint pair, including that config's learners and quorum), and a snapshot id of the form `index-term-node`. The bytes are whatever `RaftStateMachine::build_snapshot` returned. An uncommitted suffix is not included and is not purged.
+A snapshot is a file of applied state the library never parses, plus its meta: the last included log id `(index, term, node)`, the effective membership at that index (one uniform config or a joint pair, including that config's learners and quorum), and a snapshot id of the form `index-term-node`.
 
-`Config::snapshot_threshold` is how many applied entries since the current snapshot cause a node to compact. The default is 0, so existing callers do not compact unless they opt in. `RaftNode::trigger_snapshot` compacts through `last_applied` on a leader or a follower and returns `Error::Rejected` when nothing new has been applied. Building and storing the image is local. Only the leader sends it.
+The library does not decide when to snapshot, and does not build the image. The owner calls `begin_snapshot(last_executed)`, which returns the meta and an empty file, writes and syncs the state (a forked child can do that while the node keeps serving), and calls `finish_snapshot(meta)`. The image may run ahead of the commit index: it takes effect only once the entry at its index commits with the same id, and is discarded if that entry is truncated or replaced, or a newer image is installed. `begin_snapshot` takes an id, not an index, so a deposed leader cannot store old state under a new term.
 
-The runtime builds the bytes, stores the snapshot, and only then deletes the log prefix through the last included index. The first remaining index is `last_included + 1`, or the log is empty. `truncate_from` of a conflicting suffix does not delete that snapshot or the committed prefix it stands for. On restart the state machine installs the snapshot, so its applied index is the snapshot index, and any later log is applied again once a leader commits it. If a crash lands after the snapshot is durable and before the prefix is deleted, opening the node finishes the purge.
+`adopt_snapshot` is crash-atomic. `FileLogStorage` fsyncs the image, renames it to `metadata.<index>`, and then replaces `snapshot.meta`, which alone decides which image is current. Older images are deleted on a separate thread, after their page cache is dropped, because freeing 1 GiB of cache takes about 300 ms. Opening the directory removes temporaries and unnamed images, and fails on a missing or mis-sized one.
 
-`FileLogStorage` writes `snapshot` the same way it writes `vote` and `membership`: a temp file, fsync, rename, and a directory fsync. A leftover `snapshot.tmp` is removed on open. The purge rewrites the kept suffix to `log.rewrite`, fsyncs, renames it onto `log`, and fsyncs the directory. A crash before the rename leaves the previous log, and torn-tail recovery still applies to whatever suffix remains. The log header stays version 1. A membership file with no learners and a majority quorum stays version 1 when it is uniform and version 2 when it is joint. Learners, or any non-default quorum, use version 3, described below. The snapshot stores `Membership::encode` inside its own record. A non-default quorum is inside that payload; the snapshot file stays version 1.
+The log is trimmed separately. `Config::log_retain_bytes` (128 MiB) of entries below the snapshot are kept, so a follower that was only briefly behind gets entries. Only whole segments are deleted from disk. A leader sends the image when a follower needs an entry below `first_available_index()`.
 
-When a follower's `next_index` is below the leader's first available index, the leader sends `InstallSnapshot` instead of `AppendEntries` from index 1. That is also how a voter or learner added after compaction catches up. A request carries `offset`, `data`, and `done`. `Config::max_snapshot_chunk` limits the payload; 0 sends the whole image in one request. The follower installs the image only when the last included index is newer than both its snapshot and its applied index. A stale image is rejected and left unused. After a successful install the log has no conflicting prefix, commit and applied are at least the snapshot index, the state machine holds the snapshot, and membership is the snapshot membership unless a later membership entry is still in the log.
+A request names `offset` and `length` of the image file; the transport reads them with `load_chunk` off the raft thread. `Config::max_snapshot_chunk` (1 MiB) limits a chunk. The follower writes chunks to `metadata.recv`, adopts the file after the last one, loads it into the state machine through a read-only mapping, and only then replies. It installs only an image newer than both its snapshot and its applied index. It keeps the log suffix when its entry at that index matches, and drops the whole log otherwise.
+
+`RaftLogStorage` stays synchronous. `LogWriter` wraps one and runs its writes on a thread, in order, merging adjacent appends into one fsync; a failed write ends the process. Its owner feeds the callbacks back into `RaftNode::on_durable` and `on_snapshot_adopted` on the raft thread.
 
 ## Layout
 
@@ -156,6 +160,7 @@ When a follower's `next_index` is below the leader's first available index, the 
 | `Storage.h` | `RaftLogStorage` |
 | `StateMachine.h` | `RaftStateMachine` |
 | `Network.h` | `MessageBus` |
+| `LogWriter.h` | Runs a storage's writes on its own thread |
 | `rpc/` | `nextfs-raft-rpc`: serde encoding of envelopes and a `MessageBus` over nextfs-rpc |
 | `Memory.h` | In-memory storage, per-group logs, and state machine |
 | `File.h` | Durable directory storage (`FileLogStorage`) |
@@ -182,7 +187,7 @@ cmake --build build --target unit_test_raft_rpc raft_cluster
 ./build/examples/raft_cluster
 ```
 
-`RpcReplica` owns a `RaftNode` and an `RpcNetwork`. `RpcNetwork` implements `MessageBus`: `send` queues, the serde service queues inbound envelopes, and the Raft thread calls `deliver` / `tick` / `flush`. `drive` runs that loop for a set of replicas. nextfs-raft itself still depends only on the standard library and POSIX.
+`RpcReplica` owns a `RaftNode` and an `RpcNetwork`. `RpcNetwork` implements `MessageBus`: `send` queues, the serde service queues inbound envelopes (or hands them to the `on_inbound` handler), and `flush` starts the sends and returns. `drive` runs `deliver` / `tick` / `flush` for a set of replicas in tests. The metadata server's loop in `src/meta/server/` drives a node this way. nextfs-raft itself still depends only on the standard library and POSIX.
 
 ## Using a node
 
@@ -216,7 +221,7 @@ node.initialize(nextfs::raft::Membership{{1, 2, 3, 4, 5}, {}, nextfs::raft::Quor
 
 `add_learner` and `remove_learner` return `Error::NotLeader` from a follower and `Error::InvalidMembership` for id 0, a voter, a duplicate learner, or a learner that is not in the set. `demote_voter` returns `Error::InvalidMembership` for id 0, a node that is not a voter, the last remaining voter, or a quorum the smaller set cannot form. All three return `Error::Rejected` while a membership entry is still uncommitted. `add_learner` and `remove_learner` return the uniform entry's index. `demote_voter` returns the joint entry's index. `change_quorum` returns `Error::NotLeader` from a follower, `Error::InvalidMembership` when the definition does not intersect or cannot be formed, and `Error::Rejected` while a membership change is in flight. An unchanged definition does not append.
 
-`FileLogStorage` is the same `RaftLogStorage` contract, rooted at a directory. It stores `vote`, `membership`, an append-only `log`, and at most one `snapshot`. A uniform membership with no learners and a majority quorum is the original version-1 voter list. A joint membership with no learners and majority quorums is version 2 and round-trips as the old config plus the new one; a version-1 file still loads as a uniform majority set. A membership that records learners, a joint demotion's follow-up learner set, or a non-default quorum is version 3 and stores `Membership::encode`. Membership log entries use kind 2 and carry `Membership::encode_for_log`. That payload is version 1 only when the entry records no current learners, no follow-up learner set, no prior learner set, and no quorum other than the majority. It is version 2 when learners are present and the quorum is still the majority, including removal of the last learner, which still records who the learners were. It is version 3 when a config's election or commit threshold is not the majority, or when the entry records the quorum from before the change so a truncation can restore it. `MemoryLogStorage` stores the same `Membership` value. Restart from either storage honors the restored thresholds. A snapshot's membership payload uses that same encoding, so compaction keeps a non-default quorum without a new snapshot version. Metadata files, including `snapshot`, are replaced with a temp file, fsync, rename, and a directory fsync. Creating the directory fsyncs each parent that gained a new entry. Log appends and truncations fsync before they return success. Opening the directory drops a torn or checksum-failed final record when its length checksum still matches. A corrupt length prefix is left on disk and reported as a storage error. A corrupt `snapshot` fails the open and leaves the log file unchanged. The commit index is not stored past the snapshot.
+`FileLogStorage` is the same `RaftLogStorage` contract, rooted at a directory. It stores `vote`, `membership`, append-only `log.<first>` segments, and at most one snapshot (`snapshot.meta` and `metadata.<index>`). A uniform membership with no learners and a majority quorum is the original version-1 voter list. A joint membership with no learners and majority quorums is version 2 and round-trips as the old config plus the new one; a version-1 file still loads as a uniform majority set. A membership that records learners, a joint demotion's follow-up learner set, or a non-default quorum is version 3 and stores `Membership::encode`. Membership log entries use kind 2 and carry `Membership::encode_for_log`. That payload is version 1 only when the entry records no current learners, no follow-up learner set, no prior learner set, and no quorum other than the majority. It is version 2 when learners are present and the quorum is still the majority, including removal of the last learner, which still records who the learners were. It is version 3 when a config's election or commit threshold is not the majority, or when the entry records the quorum from before the change so a truncation can restore it. `MemoryLogStorage` stores the same `Membership` value. Restart from either storage honors the restored thresholds. A snapshot's membership payload uses that same encoding, so compaction keeps a non-default quorum without a new snapshot version. Metadata files, including `snapshot.meta`, are replaced with a temp file, fsync, rename, and a directory fsync. Creating the directory fsyncs each parent that gained a new entry. Log appends and truncations fsync before they return success. Opening the directory drops a torn or checksum-failed final record of the last segment when its length checksum still matches. A corrupt length prefix is left on disk and reported as a storage error. A corrupt `snapshot.meta` fails the open and leaves the log unchanged. The commit index is not stored past the snapshot.
 
 ```cpp
 auto storage = std::make_shared<nextfs::raft::FileLogStorage>("/var/lib/nextfs/raft/1");
@@ -225,15 +230,15 @@ nextfs::raft::RaftNode node(1, nextfs::raft::Config{}, storage, machine, /*bus=*
 node.initialize(nextfs::raft::Membership{{1}});
 ```
 
-`FileLogStorage::open_group(root, group)` is that same layout under `root/groups/<group>/`. A directory opened with the single-group constructor is not a group subdirectory, and a group's `log` is not the `log` file in `root`.
+`FileLogStorage::open_group(root, group)` is that same layout under `root/groups/<group>/`. A directory opened with the single-group constructor is not a group subdirectory, and a group's log segments are not those in `root`.
 
 ```cpp
-node.trigger_snapshot();
+auto file = node.begin_snapshot(*node.log_id(machine->last_applied()));
+// write and fsync the state to file->file
+node.finish_snapshot(file->meta);
 ```
 
-`trigger_snapshot` returns `Error::Rejected` when the applied index has not moved past the current snapshot.
-
-`Config::heartbeat_interval`, `election_timeout_min`, and `election_timeout_max` are all in ticks. `enable_pre_vote` defaults to true. `snapshot_threshold` defaults to 0. `max_snapshot_chunk` defaults to 0, which sends a snapshot in one request.
+`Config::heartbeat_interval`, `election_timeout_min`, and `election_timeout_max` are all in ticks. `enable_pre_vote` defaults to true. `max_append_bytes` and `max_snapshot_chunk` default to 1 MiB, `log_retain_bytes` to 128 MiB.
 
 ## License
 

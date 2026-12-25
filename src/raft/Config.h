@@ -16,15 +16,14 @@ struct Config {
   int election_timeout_min{10};
   int election_timeout_max{20};
   bool enable_pre_vote{true};
-  std::size_t max_append_entries{64};
-  // Applied entries past the current snapshot before this node compacts.
-  // Zero disables automatic snapshots, so tests that never opt in keep the
-  // full log. A follower may cross the threshold; sending the result is
-  // still leader-only.
-  std::uint64_t snapshot_threshold{0};
+  // Largest payload of one AppendEntries. A batch always carries at least one entry.
+  std::size_t max_append_bytes{1 << 20};
   // Largest snapshot payload in one InstallSnapshot request. Zero sends the
   // whole image in a single request.
-  std::size_t max_snapshot_chunk{0};
+  std::size_t max_snapshot_chunk{1 << 20};
+  // Log bytes kept below a snapshot, so a follower that is only briefly behind
+  // gets entries instead of the whole image.
+  std::size_t log_retain_bytes{128 << 20};
   // Linearizable reads kept until the caller polls a terminal result or
   // cancels them. Ready, pending, and aborted ids all count. Zero is raised
   // to one so the set cannot grow without a bound.
@@ -40,9 +39,6 @@ struct Config {
     }
     if (copy.election_timeout_max < copy.election_timeout_min) {
       copy.election_timeout_max = copy.election_timeout_min;
-    }
-    if (copy.max_append_entries == 0) {
-      copy.max_append_entries = 1;
     }
     if (copy.max_in_flight_reads == 0) {
       copy.max_in_flight_reads = 1;

@@ -8,11 +8,14 @@
 #include "raft/StateMachine.h"
 #include "raft/Storage.h"
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,6 +29,12 @@ namespace nextfs::raft {
 // stamps its group on every outbound envelope and ignores an inbound envelope
 // for any other group before the payload is applied. The default group is 0,
 // which is the only group a single-group caller runs.
+// The image a caller of RaftNode::begin_snapshot writes.
+struct SnapshotFile {
+  SnapshotMeta meta;
+  UniqueFd file;
+};
+
 class RaftNode {
  public:
   // `group` selects this node's Raft group. Existing callers omit it.
@@ -60,10 +69,22 @@ class RaftNode {
   // voter set, and the uniform target adds it as a learner. Returns the
   // joint entry's index.
   Result<LogIndex> demote_voter(NodeId voter);
-  // Compact through the applied index. Followers may compact locally; only a
-  // leader replicates the image. `Rejected` means nothing new has been applied
-  // since the current snapshot.
-  Result<void> trigger_snapshot();
+  // Snapshots are written by the owner, on the side. `begin_snapshot` hands
+  // out the description and an empty file for the state through
+  // `last_executed`, which must still be this log's entry at that index: an
+  // index alone would let a deposed leader store old state under a new term.
+  // `Rejected` means it is not, the current snapshot already covers it, or one
+  // is already in progress. The index may be uncommitted.
+  Result<SnapshotFile> begin_snapshot(LogId last_executed);
+  // The file is complete and synced. It takes effect once the index commits
+  // with the same id, and is discarded if that entry is replaced first.
+  Result<void> finish_snapshot(const SnapshotMeta& meta);
+  void abort_snapshot();
+  // False once the snapshot of begin_snapshot took effect or was discarded.
+  bool snapshot_pending(const SnapshotMeta& meta) const { return pending_ && pending_->info.meta == meta; }
+  // From a storage with deferred durability, once adopt_snapshot has run.
+  void on_snapshot_adopted(bool received, bool ok);
+  std::optional<LogId> log_id(LogIndex index) const { return engine_.log_id(index); }
   // Leader only. Records the current commit index once this term has committed
   // an entry, confirms leadership with a commit quorum of AppendEntries acks,
   // and returns an id. Followers and learners return `NotLeader`. This node
@@ -104,6 +125,16 @@ class RaftNode {
   void tick();
 
   void on_message(const Envelope& message);
+  // Manual apply: committed entries reach the state machine only through
+  // apply_committed, which stops at `deadline`. Returns true when more remain.
+  // Set before initialize(); a restored node has applied its snapshot only.
+  void set_manual_apply() { engine_.set_manual_apply(); }
+  bool apply_committed(std::chrono::steady_clock::time_point deadline);
+  bool ready() const { return !failed_ && engine_.ready(); }
+  std::size_t uncommitted_bytes() const { return engine_.uncommitted_bytes(); }
+  bool leader_transfer_active() const { return engine_.leader_transfer_active(); }
+  // From a storage with deferred durability: see Engine::on_durable.
+  void on_durable(std::uint64_t epoch, LogIndex index);
 
   bool initialized() const { return initialized_; }
   // A failed storage or state-machine command. The node stays inert until it
@@ -122,12 +153,27 @@ class RaftNode {
   LogIndex first_available_index() const { return engine_.first_available_index(); }
   LogIndex compacted_index() const { return engine_.compacted_index(); }
   std::optional<SnapshotMeta> snapshot_meta() const { return engine_.snapshot_meta(); }
-  const std::vector<LogEntry>& log() const { return engine_.log(); }
+  const std::deque<LogEntry>& log() const { return engine_.log(); }
   std::string debug() const { return engine_.debug(); }
 
  private:
   void restore_if_present();
+  void load_state_machine(const SnapshotMeta& meta, std::uint64_t size);
+  // Discards or adopts the pending snapshot as the log and commit index allow.
+  void check_snapshot();
   void apply(const StepResult& step);
+  // Entry points with no result: a storage failure stays latched in failed_.
+  template <typename Fn>
+  void guarded(Fn fn) {
+    if (failed_ || !initialized_) {
+      return;
+    }
+    try {
+      fn();
+    } catch (const std::runtime_error&) {
+      failed_ = true;
+    }
+  }
   void flush_reads();
   void publish_read(const Command& command);
   std::size_t tracked_reads() const;
@@ -151,6 +197,17 @@ class RaftNode {
   // covers a ready index. Nested reads started from an apply callback stay here.
   std::vector<Command> deferred_reads_;
   int apply_depth_{0};
+
+  struct PendingSnapshot {
+    SnapshotInfo info;
+    bool finished{false};
+    // Handed to the storage; no longer possible to discard.
+    bool adopting{false};
+  };
+  std::optional<PendingSnapshot> pending_;
+  // The current image, shared with the chunks being sent from it.
+  std::shared_ptr<const UniqueFd> image_;
+  LogIndex image_index_{0};
 };
 
 }  // namespace nextfs::raft

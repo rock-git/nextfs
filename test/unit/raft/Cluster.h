@@ -28,6 +28,93 @@ enum class StorageMode {
   File,
 };
 
+// What the owner of a node does to take a snapshot: write the applied state
+// and hand it over. `Rejected` when nothing new has been applied.
+template <typename Node>
+Result<void> take_snapshot(Node& node, const MemoryStateMachine& machine) {
+  const std::optional<LogId> applied = node.log_id(machine.last_applied());
+  if (!applied) {
+    return Result<void>::failure(Error::Rejected);
+  }
+  Result<SnapshotFile> file = node.begin_snapshot(*applied);
+  if (!file.ok()) {
+    return Result<void>::failure(file.error());
+  }
+  const std::string bytes = machine.build_snapshot().value();
+  if (::write(file.value().file.get(), bytes.data(), bytes.size()) != static_cast<ssize_t>(bytes.size())) {
+    node.abort_snapshot();
+    return Result<void>::failure(Error::Storage);
+  }
+  return node.finish_snapshot(file.value().meta);
+}
+
+// A snapshot with its bytes in memory, for tests that look at both.
+struct Snapshot {
+  SnapshotMeta meta{};
+  std::string data;
+};
+
+// Writes the image the way this node would and adopts it.
+inline Result<void> save_snapshot(RaftLogStorage& storage, const Snapshot& snapshot) {
+  const Result<UniqueFd> file = storage.create_snapshot();
+  if (!file.ok() || ::write(file.value().get(), snapshot.data.data(), snapshot.data.size()) !=
+                        static_cast<ssize_t>(snapshot.data.size())) {
+    return Result<void>::failure(Error::Storage);
+  }
+  return storage.adopt_snapshot({snapshot.meta, snapshot.data.size()}, false);
+}
+
+inline Result<std::optional<Snapshot>> load_snapshot(RaftLogStorage& storage) {
+  using Loaded = Result<std::optional<Snapshot>>;
+  const auto info = storage.load_snapshot();
+  if (!info.ok()) {
+    return Loaded::failure(info.error());
+  }
+  if (!info.value()) {
+    return Loaded::success(std::nullopt);
+  }
+  const Result<UniqueFd> file = storage.open_snapshot(info.value()->meta.last_included.index);
+  Snapshot snapshot{info.value()->meta, std::string(info.value()->size, '\0')};
+  if (!file.ok() || ::pread(file.value().get(), snapshot.data.data(), snapshot.data.size(), 0) !=
+                        static_cast<ssize_t>(snapshot.data.size())) {
+    return Loaded::failure(Error::Storage);
+  }
+  return Loaded::success(std::move(snapshot));
+}
+
+// Forwards to a memory storage, for tests that override a few calls.
+class ForwardingStorage : public RaftLogStorage {
+ public:
+  Result<void> save_vote(const Vote& vote) override { return inner_.save_vote(vote); }
+  Result<std::optional<Vote>> load_vote() override { return inner_.load_vote(); }
+  Result<void> save_membership(const Membership& membership) override {
+    return inner_.save_membership(membership);
+  }
+  Result<std::optional<Membership>> load_membership() override { return inner_.load_membership(); }
+  Result<UniqueFd> create_snapshot() override { return inner_.create_snapshot(); }
+  Result<UniqueFd> pending_snapshot() override { return inner_.pending_snapshot(); }
+  void discard_snapshot() override { inner_.discard_snapshot(); }
+  Result<void> write_snapshot_chunk(std::uint64_t offset, std::string_view data) override {
+    return inner_.write_snapshot_chunk(offset, data);
+  }
+  Result<void> adopt_snapshot(const SnapshotInfo& info, bool received) override {
+    return inner_.adopt_snapshot(info, received);
+  }
+  Result<std::optional<SnapshotInfo>> load_snapshot() override { return inner_.load_snapshot(); }
+  Result<UniqueFd> open_snapshot(LogIndex index) override { return inner_.open_snapshot(index); }
+  Result<void> purge_through(LogIndex index) override { return inner_.purge_through(index); }
+  Result<void> reset_log(const LogId& prev) override { return inner_.reset_log(prev); }
+  Result<LogId> log_start() override { return inner_.log_start(); }
+  Result<void> append(const std::vector<LogEntry>& entries) override { return inner_.append(entries); }
+  Result<void> truncate_from(LogIndex index) override { return inner_.truncate_from(index); }
+  Result<std::vector<LogEntry>> read(LogIndex from, LogIndex to) override { return inner_.read(from, to); }
+
+  const std::vector<LogEntry>& persisted_log() const { return inner_.persisted_log(); }
+
+ protected:
+  MemoryLogStorage inner_;
+};
+
 // Deterministic in-process network. send() only queues; Cluster::tick() drains
 // in FIFO order after every node has observed the same tick.
 class Cluster {
@@ -179,6 +266,8 @@ class Cluster {
     ids_.push_back(id);
   }
 
+  std::size_t entries_sent() const { return bus_.entries_sent(); }
+
   void drop_append_responses(bool drop) { drop_append_responses_ = drop; }
 
   // Park AppendEntries responses instead of delivering them. `release` puts
@@ -204,6 +293,8 @@ class Cluster {
         std::make_unique<RaftNode>(id, configs_.at(id), stores_.at(id), machines_.at(id), &bus_);
     running_.at(id) = true;
   }
+
+  Result<void> snapshot(NodeId id) { return take_snapshot(node(id), machine(id)); }
 
   RaftNode& node(NodeId id) { return *nodes_.at(id); }
   const RaftNode& node(NodeId id) const { return *nodes_.at(id); }
@@ -286,7 +377,17 @@ class Cluster {
    public:
     void bind(NodeId id, std::function<void(const Envelope&)> handler) { handlers_[id] = std::move(handler); }
 
-    void send(const Envelope& message) override { queue_.push_back(message); }
+    void send(const Envelope& message) override {
+      if (const auto* append = std::get_if<AppendEntriesRequest>(&message.payload)) {
+        entries_sent_ += append->entries.size();
+      }
+      Envelope loaded = message;
+      if (load_chunk(loaded)) {
+        queue_.push_back(std::move(loaded));
+      }
+    }
+
+    std::size_t entries_sent() const { return entries_sent_; }
 
     void discard(NodeId id) {
       auto keep = [id](const Envelope& message) {
@@ -345,6 +446,7 @@ class Cluster {
    private:
     std::deque<Envelope> queue_;
     std::deque<Envelope> held_;
+    std::size_t entries_sent_{0};
     bool hold_append_responses_{false};
     std::map<NodeId, std::function<void(const Envelope&)>> handlers_;
   };
@@ -384,6 +486,8 @@ inline Config fast_config(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  // Compaction right up to the snapshot, so a follower behind it needs the image.
+  config.log_retain_bytes = 0;
   return config;
 }
 

@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include "raft/Fd.h"
 #include "raft/Types.h"
 
+#include <cerrno>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -67,6 +70,10 @@ struct AppendEntriesResponse {
 
 // One chunk of a snapshot. `offset` is the byte offset into `meta`'s image.
 // `done` marks the last chunk. A follower installs only after that chunk.
+//
+// The sender does not read the image: it names `length` bytes of `file`, and
+// the transport calls load_chunk() to fill `data` before putting the message on
+// the wire. Those two fields are not serialized.
 struct InstallSnapshotRequest {
   Vote vote{};
   SnapshotMeta meta{};
@@ -76,6 +83,8 @@ struct InstallSnapshotRequest {
   // Leader tick when this chunk was built. Echoed so a delayed install ack
   // cannot extend a read lease up to the arrival tick.
   std::uint64_t sent_tick{0};
+  std::shared_ptr<const UniqueFd> file{};
+  std::uint32_t length{0};
 };
 
 struct InstallSnapshotResponse {
@@ -148,5 +157,27 @@ struct Envelope {
   // Zero is the single-group default.
   GroupId group{0};
 };
+
+// Reads the bytes of a snapshot chunk into `data`. False when the file cannot
+// be read; the message is then dropped and raft sends it again.
+inline bool load_chunk(Envelope& message) {
+  auto* request = std::get_if<InstallSnapshotRequest>(&message.payload);
+  if (request == nullptr || !request->file) {
+    return true;
+  }
+  request->data.resize(request->length);
+  std::size_t done = 0;
+  while (done < request->data.size()) {
+    const ssize_t got = ::pread(request->file->get(), request->data.data() + done,
+                                request->data.size() - done, static_cast<off_t>(request->offset + done));
+    if (got > 0) {
+      done += static_cast<std::size_t>(got);
+    } else if (got == 0 || errno != EINTR) {
+      return false;
+    }
+  }
+  request->file.reset();
+  return true;
+}
 
 }  // namespace nextfs::raft

@@ -8,6 +8,7 @@
 #include "raft/Error.h"
 #include "raft/File.h"
 #include "raft/Groups.h"
+#include "raft/LogWriter.h"
 #include "raft/Memory.h"
 #include "raft/Messages.h"
 #include "raft/Network.h"

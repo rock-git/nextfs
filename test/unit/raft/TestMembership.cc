@@ -290,7 +290,7 @@ TEST(MembershipChange, AddVoterThenNewVoterIsInTheWriteQuorum) {
   cluster.partition({{1, 2}, {3}, {4}});
   const Result<LogIndex> blocked = cluster.node(1).write("needs-four");
   ASSERT_TRUE(blocked.ok()) << blocked.error();
-  cluster.tick_n(6);
+  cluster.tick_n(3);
   EXPECT_LT(cluster.node(1).commit_index(), blocked.value()) << cluster.debug();
 
   cluster.partition({{1, 2, 4}, {3}});
@@ -361,7 +361,7 @@ TEST(MembershipChange, JointCommitNeedsBothMajorities) {
     ASSERT_TRUE(cluster.node(1).change_membership({3, 4, 5}).ok());
     const Result<LogIndex> written = cluster.node(1).write("old-only");
     ASSERT_TRUE(written.ok()) << written.error();
-    cluster.tick_n(8);
+    cluster.tick_n(3);
     const LogIndex joint_index = latest_membership_index(cluster.node(1));
     EXPECT_GT(joint_index, 0u);
     EXPECT_LT(cluster.node(1).commit_index(), joint_index) << cluster.debug();
@@ -395,7 +395,7 @@ TEST(MembershipChange, JointCommitNeedsBothMajorities) {
     ASSERT_TRUE(cluster.node(1).change_membership({3, 4, 5}).ok());
     const Result<LogIndex> written = cluster.node(1).write("new-only");
     ASSERT_TRUE(written.ok()) << written.error();
-    cluster.tick_n(8);
+    cluster.tick_n(3);
     const LogIndex joint_index = latest_membership_index(cluster.node(1));
     EXPECT_LT(cluster.node(1).commit_index(), joint_index) << cluster.debug();
     EXPECT_LT(cluster.node(1).commit_index(), written.value()) << cluster.debug();

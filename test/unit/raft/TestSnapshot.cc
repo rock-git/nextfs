@@ -57,13 +57,17 @@ LogEntry app(LogIndex index, std::string data) {
   return entry(1, 1, index, EntryKind::Application, std::move(data));
 }
 
-Snapshot image_of(LogId id, Membership membership, std::string data) {
-  Snapshot snapshot;
+test::Snapshot image_of(LogId id, Membership membership, std::string data) {
+  test::Snapshot snapshot;
   snapshot.meta.last_included = id;
   snapshot.meta.membership = std::move(membership);
   snapshot.meta.snapshot_id = snapshot_id_from(id);
   snapshot.data = std::move(data);
   return snapshot;
+}
+
+SnapshotInfo info_of(const test::Snapshot& snapshot) {
+  return {snapshot.meta, snapshot.data.size()};
 }
 
 std::string read_bytes(const std::filesystem::path& path) {
@@ -85,6 +89,7 @@ Config pinned(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
   return config;
 }
 
@@ -119,11 +124,11 @@ TEST(SnapshotStateMachine, BuildAndInstallReplaceAppliedState) {
 TEST(MemoryLogStorage, SnapshotSurvivesPurgeAndSuffixTruncate) {
   MemoryLogStorage storage;
   ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three"), app(4, "four")}).ok());
-  const Snapshot snapshot =
+  const test::Snapshot snapshot =
       image_of(LogId{2, 1, 2}, Membership::joint_of({1, 2}, {2, 3}), "state");
-  ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
+  ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
 
-  const auto loaded = storage.load_snapshot();
+  const auto loaded = test::load_snapshot(storage);
   ASSERT_TRUE(loaded.ok());
   ASSERT_TRUE(loaded.value().has_value());
   EXPECT_EQ(loaded.value()->meta, snapshot.meta);
@@ -132,7 +137,7 @@ TEST(MemoryLogStorage, SnapshotSurvivesPurgeAndSuffixTruncate) {
 
   EXPECT_FALSE(storage.truncate_from(2).ok());
   EXPECT_EQ(storage.read(1, 10).value().size(), 4u);
-  EXPECT_TRUE(storage.load_snapshot().value().has_value());
+  EXPECT_TRUE(test::load_snapshot(storage).value().has_value());
 
   ASSERT_TRUE(storage.truncate_from(4).ok());
   ASSERT_EQ(storage.read(1, 10).value().size(), 3u);
@@ -147,14 +152,14 @@ TEST(MemoryLogStorage, SnapshotSurvivesPurgeAndSuffixTruncate) {
   EXPECT_FALSE(storage.append({app(1, "nope")}).ok());
   ASSERT_TRUE(storage.append({app(4, "four")}).ok());
 
-  const Snapshot older = image_of(LogId{1, 1, 1}, Membership{{1}}, "old");
-  EXPECT_FALSE(storage.save_snapshot(older).ok());
-  EXPECT_EQ(storage.load_snapshot().value()->meta.last_included.index, 2u);
+  const test::Snapshot older = image_of(LogId{1, 1, 1}, Membership{{1}}, "old");
+  EXPECT_FALSE(test::save_snapshot(storage, older).ok());
+  EXPECT_EQ(test::load_snapshot(storage).value()->meta.last_included.index, 2u);
   EXPECT_FALSE(storage.purge_through(1).ok());
 
   ASSERT_TRUE(storage.truncate_from(0).ok());
   EXPECT_TRUE(storage.read(1, 10).value().empty());
-  EXPECT_EQ(storage.load_snapshot().value()->data, "state");
+  EXPECT_EQ(test::load_snapshot(storage).value()->data, "state");
   EXPECT_FALSE(storage.append({app(1, "reset")}).ok());
   ASSERT_TRUE(storage.append({app(3, "after")}).ok());
   EXPECT_EQ(storage.read(1, 10).value().front().data, "after");
@@ -163,13 +168,15 @@ TEST(MemoryLogStorage, SnapshotSurvivesPurgeAndSuffixTruncate) {
 TEST(FileLogStorage, SnapshotRoundTripPurgeAndReopen) {
   TempDir dir;
   const std::filesystem::path path = dir.path();
-  const Snapshot snapshot =
+  const test::Snapshot snapshot =
       image_of(LogId{4, 2, 2}, Membership::joint_of({3, 1}, {1, 4}), std::string("bin\0ary", 7));
   {
-    FileLogStorage storage(path);
-    ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three"), app(4, "four")}).ok());
-    ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
-    EXPECT_FALSE(std::filesystem::exists(path / "snapshot.tmp"));
+    // One batch per segment, so purging through 2 drops a whole segment.
+    FileLogStorage storage(path, 1);
+    ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two")}).ok());
+    ASSERT_TRUE(storage.append({app(3, "three"), app(4, "four")}).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
+    EXPECT_FALSE(std::filesystem::exists(path / "metadata.tmp"));
     ASSERT_EQ(storage.read(1, 10).value().size(), 4u);
     EXPECT_FALSE(storage.truncate_from(2).ok());
     ASSERT_TRUE(storage.purge_through(2).ok());
@@ -181,11 +188,11 @@ TEST(FileLogStorage, SnapshotRoundTripPurgeAndReopen) {
     EXPECT_EQ(kept.value()[1].data, "four");
     ASSERT_TRUE(storage.truncate_from(4).ok());
     EXPECT_EQ(storage.read(1, 10).value().size(), 1u);
-    EXPECT_EQ(storage.load_snapshot().value()->meta, snapshot.meta);
+    EXPECT_EQ(test::load_snapshot(storage).value()->meta, snapshot.meta);
   }
 
   FileLogStorage reopened(path);
-  const auto loaded = reopened.load_snapshot();
+  const auto loaded = test::load_snapshot(reopened);
   ASSERT_TRUE(loaded.ok()) << loaded.error();
   ASSERT_TRUE(loaded.value().has_value());
   EXPECT_EQ(loaded.value()->meta, snapshot.meta);
@@ -198,30 +205,29 @@ TEST(FileLogStorage, SnapshotRoundTripPurgeAndReopen) {
   EXPECT_FALSE(reopened.append({app(2, "rewind")}).ok());
   ASSERT_TRUE(reopened.append({app(4, "next")}).ok());
   EXPECT_FALSE(reopened.truncate_from(2).ok());
-  EXPECT_EQ(reopened.load_snapshot().value()->meta.last_included.index, 2u);
+  EXPECT_EQ(test::load_snapshot(reopened).value()->meta.last_included.index, 2u);
 }
 
-TEST(FileLogStorage, IncompleteSnapshotAndPurgeFilesAreIgnored) {
+TEST(FileLogStorage, IncompleteSnapshotIsIgnored) {
   TempDir dir;
   const auto path = dir.path();
-  const Snapshot snapshot = image_of(LogId{1, 1, 2}, Membership{{1, 2, 3}}, "kept-state");
+  const test::Snapshot snapshot = image_of(LogId{1, 1, 2}, Membership{{1, 2, 3}}, "kept-state");
   {
-    FileLogStorage storage(path);
-    ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
-    ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
+    FileLogStorage storage(path, 1);
+    ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two")}).ok());
+    ASSERT_TRUE(storage.append({app(3, "three")}).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
   }
-  write_bytes(path / "snapshot.tmp", std::string("partial-snapshot"));
-  write_bytes(path / "log.rewrite", std::string("partial-rewrite"));
+  write_bytes(path / "metadata.tmp", std::string("partial-snapshot"));
 
   {
     FileLogStorage storage(path);
-    const auto loaded = storage.load_snapshot();
+    const auto loaded = test::load_snapshot(storage);
     ASSERT_TRUE(loaded.ok()) << loaded.error();
     ASSERT_TRUE(loaded.value().has_value());
     EXPECT_EQ(loaded.value()->data, "kept-state");
     ASSERT_EQ(storage.read(1, 10).value().size(), 3u);
-    EXPECT_FALSE(std::filesystem::exists(path / "snapshot.tmp"));
-    EXPECT_FALSE(std::filesystem::exists(path / "log.rewrite"));
+    EXPECT_FALSE(std::filesystem::exists(path / "metadata.tmp"));
     ASSERT_TRUE(storage.purge_through(2).ok());
     ASSERT_EQ(storage.read(1, 10).value().size(), 1u);
     EXPECT_EQ(storage.read(1, 10).value().front().data, "three");
@@ -229,7 +235,7 @@ TEST(FileLogStorage, IncompleteSnapshotAndPurgeFilesAreIgnored) {
 
   FileLogStorage again(path);
   EXPECT_EQ(again.read(1, 10).value().front().data, "three");
-  EXPECT_EQ(again.load_snapshot().value()->data, "kept-state");
+  EXPECT_EQ(test::load_snapshot(again).value()->data, "kept-state");
 }
 
 TEST(FileLogStorage, CorruptSnapshotFailsOpenAndLeavesTheLog) {
@@ -238,65 +244,54 @@ TEST(FileLogStorage, CorruptSnapshotFailsOpenAndLeavesTheLog) {
   {
     FileLogStorage storage(path);
     ASSERT_TRUE(storage.append({app(1, "survive")}).ok());
-    ASSERT_TRUE(storage.save_snapshot(image_of(LogId{1, 1, 1}, Membership{{1}}, "state")).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, image_of(LogId{1, 1, 1}, Membership{{1}}, "state")).ok());
   }
-  const auto log_bytes = read_bytes(path / "log");
-  std::string broken = read_bytes(path / "snapshot");
+  const auto log_bytes = read_bytes(path / "log.1");
+  std::string broken = read_bytes(path / "snapshot.meta");
   ASSERT_FALSE(broken.empty());
   broken.back() = static_cast<char>(static_cast<unsigned char>(broken.back()) ^ 0xffu);
-  write_bytes(path / "snapshot", broken);
+  write_bytes(path / "snapshot.meta", broken);
 
   FileLogStorage storage(path);
-  EXPECT_FALSE(storage.load_snapshot().ok());
+  EXPECT_FALSE(test::load_snapshot(storage).ok());
   EXPECT_FALSE(storage.read(1, 10).ok());
-  EXPECT_EQ(read_bytes(path / "log"), log_bytes);
+  EXPECT_EQ(read_bytes(path / "log.1"), log_bytes);
   EXPECT_NE(log_bytes.find("survive"), std::string::npos);
 }
 
 TEST(FileLogStorage, CorruptSnapshotDoesNotRepairATornLog) {
   TempDir dir;
   const auto path = dir.path();
-  const auto log_path = path / "log";
+  const auto log_path = path / "log.1";
   {
     FileLogStorage storage(path);
     ASSERT_TRUE(storage.append({app(1, "one"), app(2, "two"), app(3, "three")}).ok());
-    ASSERT_TRUE(storage.save_snapshot(image_of(LogId{1, 1, 1}, Membership{{1}}, "state")).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, image_of(LogId{1, 1, 1}, Membership{{1}}, "state")).ok());
   }
   std::string torn = read_bytes(log_path);
   ASSERT_GT(torn.size(), 20u);
   torn.resize(torn.size() - 10);
   write_bytes(log_path, torn);
-  std::string broken = read_bytes(path / "snapshot");
+  std::string broken = read_bytes(path / "snapshot.meta");
   ASSERT_FALSE(broken.empty());
   broken.back() = static_cast<char>(static_cast<unsigned char>(broken.back()) ^ 0xffu);
-  write_bytes(path / "snapshot", broken);
+  write_bytes(path / "snapshot.meta", broken);
 
   FileLogStorage storage(path);
   EXPECT_FALSE(storage.read(1, 10).ok());
   EXPECT_EQ(read_bytes(log_path), torn);
 }
 
-TEST(MemoryLogStorage, RejectsSnapshotLargerThanPeersCanInstall) {
-  MemoryLogStorage storage;
-  std::string huge(static_cast<std::size_t>(kMaxSnapshotDataBytes) + 1, 'x');
-  const auto saved = storage.save_snapshot(image_of(LogId{1, 1, 1}, Membership{{1}}, std::move(huge)));
-  EXPECT_FALSE(saved.ok());
-  EXPECT_FALSE(storage.load_snapshot().value().has_value());
-  ASSERT_TRUE(storage.append({app(1, "kept")}).ok());
-  EXPECT_EQ(storage.read(1, 1).value().front().data, "kept");
-}
-
 TEST(FileLogStorage, PurgedSuffixKeepsTornTailRecovery) {
   TempDir dir;
   const auto path = dir.path();
-  const auto log_path = path / "log";
-  const Snapshot snapshot = image_of(LogId{1, 1, 1}, Membership{{1, 2}}, "state");
+  const auto log_path = path / "log.2";
+  const test::Snapshot snapshot = image_of(LogId{1, 1, 1}, Membership{{1, 2}}, "state");
   {
-    FileLogStorage storage(path);
-    ASSERT_TRUE(storage.append({app(1, "covered"), app(2, "keep-two"), app(3, "keep-three"),
-                                app(4, "drop-four")})
-                    .ok());
-    ASSERT_TRUE(storage.save_snapshot(snapshot).ok());
+    FileLogStorage storage(path, 1);
+    ASSERT_TRUE(storage.append({app(1, "covered")}).ok());
+    ASSERT_TRUE(storage.append({app(2, "keep-two"), app(3, "keep-three"), app(4, "drop-four")}).ok());
+    ASSERT_TRUE(test::save_snapshot(storage, snapshot).ok());
     ASSERT_TRUE(storage.purge_through(1).ok());
   }
   {
@@ -313,7 +308,7 @@ TEST(FileLogStorage, PurgedSuffixKeepsTornTailRecovery) {
   EXPECT_EQ(kept.value()[0].id.index, 2u);
   EXPECT_EQ(kept.value()[0].data, "keep-two");
   EXPECT_EQ(kept.value()[1].data, "keep-three");
-  EXPECT_EQ(storage.load_snapshot().value()->data, "state");
+  EXPECT_EQ(test::load_snapshot(storage).value()->data, "state");
   EXPECT_FALSE(storage.append({app(2, "rewind")}).ok());
   ASSERT_TRUE(storage.append({app(4, "replacement")}).ok());
   EXPECT_EQ(storage.read(2, 10).value().back().data, "replacement");
@@ -331,9 +326,9 @@ TEST(EngineSnapshot, RecoverUsesSnapshotMembershipThenLaterLogEntries) {
   log.push_back(app(4, "later"));
 
   Engine engine(2, pinned(5));
-  const Snapshot snapshot = image_of(LogId{1, 1, 2}, Membership{{1, 2, 3}}, "state");
+  const test::Snapshot snapshot = image_of(LogId{1, 1, 2}, Membership{{1, 2, 3}}, "state");
   const StepResult recovered =
-      engine.recover(Membership{{9}}, Vote{}, log, 0, snapshot);
+      engine.recover(Membership{{9}}, Vote{}, log, 0, info_of(snapshot));
   EXPECT_EQ(engine.membership(), Membership::joint_of({1, 2, 3}, {3, 4}));
   ASSERT_EQ(engine.log().size(), 2u);
   EXPECT_EQ(engine.log().front().id.index, 3u);
@@ -353,7 +348,7 @@ TEST(EngineSnapshot, RecoverUsesSnapshotMembershipThenLaterLogEntries) {
 
   Engine bare(2, pinned(5));
   const StepResult only_snapshot =
-      bare.recover(Membership{{9}}, Vote{}, {app(1, "old"), app(2, "covered")}, 0, snapshot);
+      bare.recover(Membership{{9}}, Vote{}, {app(1, "old"), app(2, "covered")}, 0, info_of(snapshot));
   EXPECT_EQ(bare.membership(), (Membership{{1, 2, 3}}));
   EXPECT_TRUE(bare.log().empty());
   EXPECT_EQ(bare.last_index(), 2u);
@@ -378,8 +373,8 @@ TEST(EngineSnapshot, StaleInstallIsIgnoredAndANewerImageKeepsAMatchingSuffix) {
   log.push_back(entry(1, 1, 3, EntryKind::Application, "b"));
   log.push_back(entry(1, 1, 4, EntryKind::Application, "c"));
   log.push_back(entry(2, 1, 5, EntryKind::Application, "keep"));
-  const Snapshot current = image_of(LogId{1, 1, 3}, Membership{{1, 2}}, "state");
-  engine.recover(Membership{{1, 2}}, vote, log, 3, current);
+  const test::Snapshot current = image_of(LogId{1, 1, 3}, Membership{{1, 2}}, "state");
+  engine.recover(Membership{{1, 2}}, vote, log, 3, info_of(current));
   ASSERT_EQ(engine.log().size(), 2u);
   EXPECT_EQ(engine.log().front().data, "c");
 
@@ -417,27 +412,29 @@ TEST(EngineSnapshot, StaleInstallIsIgnoredAndANewerImageKeepsAMatchingSuffix) {
   newer.offset = 4;
   newer.data = payload.substr(4);
   newer.done = true;
-  const InstallStep installed = engine.on_install(newer);
-  EXPECT_TRUE(installed.response.installed) << "empty done chunk finishes the image";
+  const InstallStep last = engine.on_install(newer);
+  ASSERT_TRUE(last.deferred) << "the reply waits for the image to be adopted";
+  ASSERT_TRUE(engine.installing().has_value());
+  EXPECT_EQ(engine.installing()->size, payload.size());
+  const StepResult installed = engine.on_install_adopted(true);
+  ASSERT_EQ(installed.outbound.size(), 1u);
+  EXPECT_TRUE(std::get<InstallSnapshotResponse>(installed.outbound[0].payload).installed);
   EXPECT_EQ(engine.compacted_index(), 4u);
   EXPECT_EQ(engine.last_applied(), 4u);
   EXPECT_EQ(engine.membership(), (Membership{{1, 2, 3}}));
   ASSERT_EQ(engine.log().size(), 1u);
   EXPECT_EQ(engine.log().front().id.index, 5u);
   EXPECT_EQ(engine.log().front().data, "keep");
-  bool saved = false;
+  ASSERT_FALSE(last.step.commands.empty());
+  EXPECT_EQ(last.step.commands.back().kind, CommandKind::AdoptSnapshot);
   bool purged = false;
-  for (const Command& command : installed.step.commands) {
-    if (command.kind == CommandKind::SaveSnapshot && !command.build_snapshot &&
-        command.snapshot.data == "next-state") {
-      saved = true;
-    }
+  for (const Command& command : installed.commands) {
     if (command.kind == CommandKind::Purge && command.index == 4) {
       purged = true;
     }
     EXPECT_NE(command.kind, CommandKind::Truncate);
+    EXPECT_NE(command.kind, CommandKind::ResetLog);
   }
-  EXPECT_TRUE(saved);
   EXPECT_TRUE(purged);
 }
 
@@ -456,24 +453,16 @@ TEST(EngineSnapshot, ConflictingSnapshotDropsTheSuffix) {
   request.meta = image_of(LogId{1, 1, 2}, Membership{{2, 4}}, "snap").meta;
   request.data = "snap";
   request.done = true;
-  const InstallStep installed = engine.on_install(request);
-  EXPECT_TRUE(installed.response.installed);
+  ASSERT_TRUE(engine.on_install(request).deferred);
+  const StepResult installed = engine.on_install_adopted(true);
   EXPECT_TRUE(engine.log().empty());
   EXPECT_EQ(engine.membership(), (Membership{{2, 4}}));
   EXPECT_EQ(engine.last_applied(), 2u);
-  int truncate_at = -1;
-  int purge_at = -1;
-  for (int i = 0; i < static_cast<int>(installed.step.commands.size()); ++i) {
-    const Command& command = installed.step.commands[static_cast<std::size_t>(i)];
-    if (command.kind == CommandKind::Truncate && command.index == 3) {
-      truncate_at = i;
-    }
-    if (command.kind == CommandKind::Purge && command.index == 2) {
-      purge_at = i;
-    }
+  bool reset = false;
+  for (const Command& command : installed.commands) {
+    reset |= command.kind == CommandKind::ResetLog && command.id == LogId{1, 1, 2};
   }
-  EXPECT_GE(truncate_at, 0);
-  EXPECT_GT(purge_at, truncate_at);
+  EXPECT_TRUE(reset);
 }
 
 std::uint64_t prevote_probe(const StepResult& step) {
@@ -513,6 +502,13 @@ void ack_from(Engine& engine, NodeId from) {
   engine.on_append_response(from, response);
 }
 
+// What a runtime does after writing a local image through the applied index.
+LogIndex compact_now(Engine& engine) {
+  const LogId id = *engine.log_id(engine.last_applied());
+  engine.on_local_snapshot({{id, engine.membership_at(id.index), snapshot_id_from(id)}, 5});
+  return engine.compacted_index();
+}
+
 bool sends_current_snapshot(const StepResult& step, NodeId to, LogIndex index) {
   bool saw = false;
   for (const Outbound& message : step.outbound) {
@@ -542,20 +538,14 @@ TEST(EngineSnapshot, InstallReplyDoesNotSkipANewerLocalSnapshot) {
   ack_from(engine, 2);
   ASSERT_TRUE(engine.propose("two").accepted);
   ack_from(engine, 2);
-  const SnapshotBuild first = engine.begin_snapshot();
-  ASSERT_TRUE(first.started);
-  const LogIndex first_index = engine.compacted_index();
-  ASSERT_TRUE(engine.snapshot_meta().has_value());
+  const LogIndex first_index = compact_now(engine);
+  ASSERT_GT(first_index, 0u);
   const std::string first_id = engine.snapshot_meta()->snapshot_id;
-  engine.store_snapshot_bytes("first");
 
   ASSERT_TRUE(engine.propose("three").accepted);
   ack_from(engine, 2);
-  const SnapshotBuild second = engine.begin_snapshot();
-  ASSERT_TRUE(second.started);
-  const LogIndex second_index = engine.compacted_index();
+  const LogIndex second_index = compact_now(engine);
   ASSERT_GT(second_index, first_index);
-  engine.store_snapshot_bytes("second");
 
   InstallSnapshotResponse installed;
   installed.success = true;
@@ -566,7 +556,7 @@ TEST(EngineSnapshot, InstallReplyDoesNotSkipANewerLocalSnapshot) {
   installed.snapshot_id = first_id;
   const StepResult followed = engine.on_install_response(3, installed);
   EXPECT_FALSE(sends_current_snapshot(followed, 3, second_index)) << engine.debug();
-  EXPECT_TRUE(sends_current_snapshot(engine.replicate_now(), 3, second_index)) << engine.debug();
+  EXPECT_TRUE(sends_current_snapshot(engine.on_tick(), 3, second_index)) << engine.debug();
 
   InstallSnapshotResponse stale;
   stale.stale = true;
@@ -580,23 +570,18 @@ TEST(EngineSnapshot, InstallReplyDoesNotSkipANewerLocalSnapshot) {
   ack_from(other, 2);
   ASSERT_TRUE(other.propose("two").accepted);
   ack_from(other, 2);
-  ASSERT_TRUE(other.begin_snapshot().started);
-  const LogIndex stale_index = other.compacted_index();
-  ASSERT_TRUE(other.snapshot_meta().has_value());
+  const LogIndex stale_index = compact_now(other);
   const std::string stale_id = other.snapshot_meta()->snapshot_id;
-  other.store_snapshot_bytes("first");
   ASSERT_TRUE(other.propose("three").accepted);
   ack_from(other, 2);
-  ASSERT_TRUE(other.begin_snapshot().started);
-  const LogIndex newer_index = other.compacted_index();
-  other.store_snapshot_bytes("second");
+  const LogIndex newer_index = compact_now(other);
   stale.follower_index = stale_index;
   stale.snapshot_id = stale_id;
   stale.request_vote = other.vote();
   stale.responder_vote = other.vote().non_committed();
   const StepResult ignored = other.on_install_response(3, stale);
   EXPECT_FALSE(sends_current_snapshot(ignored, 3, newer_index)) << other.debug();
-  EXPECT_TRUE(sends_current_snapshot(other.replicate_now(), 3, newer_index)) << other.debug();
+  EXPECT_TRUE(sends_current_snapshot(other.on_tick(), 3, newer_index)) << other.debug();
 }
 
 TEST(EngineSnapshot, LeaderSendsSnapshotToANewVoter) {
@@ -606,20 +591,8 @@ TEST(EngineSnapshot, LeaderSendsSnapshotToANewVoter) {
   engine.on_tick();
   ASSERT_EQ(engine.role(), Role::Leader);
   ASSERT_TRUE(engine.propose("hello").accepted);
-  const SnapshotBuild built = engine.begin_snapshot();
-  ASSERT_TRUE(built.started);
+  ASSERT_EQ(compact_now(engine), 2u);
   EXPECT_TRUE(engine.log().empty());
-  EXPECT_EQ(engine.compacted_index(), 2u);
-  bool build = false;
-  for (const Command& command : built.step.commands) {
-    if (command.kind == CommandKind::SaveSnapshot && command.build_snapshot) {
-      build = true;
-      EXPECT_EQ(command.snapshot.meta.last_included.index, 2u);
-      EXPECT_EQ(command.snapshot.meta.membership, (Membership{{1}}));
-    }
-  }
-  EXPECT_TRUE(build);
-  engine.store_snapshot_bytes("bytes");
 
   const ProposeResult changed = engine.change_membership({1, 2});
   ASSERT_TRUE(changed.accepted);
@@ -631,7 +604,7 @@ TEST(EngineSnapshot, LeaderSendsSnapshotToANewVoter) {
     const auto* request = std::get_if<InstallSnapshotRequest>(&message.payload);
     ASSERT_NE(request, nullptr);
     EXPECT_EQ(request->offset, 0u);
-    EXPECT_EQ(request->data, "bytes");
+    EXPECT_EQ(request->length, 5u);
     EXPECT_TRUE(request->done);
     EXPECT_EQ(request->meta.last_included.index, 2u);
     saw_snapshot = true;
@@ -641,7 +614,7 @@ TEST(EngineSnapshot, LeaderSendsSnapshotToANewVoter) {
 
 TEST(NodeSnapshot, OpenPurgesAPrefixLeftBehindByACrash) {
   TempDir dir;
-  auto storage = std::make_shared<FileLogStorage>(dir.path());
+  auto storage = std::make_shared<FileLogStorage>(dir.path(), 1);
   MemoryStateMachine seeded;
   ASSERT_TRUE(seeded.apply(entry(1, 1, 1, EntryKind::Blank)).ok());
   ASSERT_TRUE(seeded.apply(entry(1, 1, 2, EntryKind::Application, "kept")).ok());
@@ -654,10 +627,10 @@ TEST(NodeSnapshot, OpenPurgesAPrefixLeftBehindByACrash) {
   ASSERT_TRUE(storage->save_vote(vote).ok());
   ASSERT_TRUE(storage
                   ->append({entry(1, 1, 1, EntryKind::Blank),
-                            entry(1, 1, 2, EntryKind::Application, "kept"),
-                            entry(2, 1, 3, EntryKind::Application, "suffix")})
+                            entry(1, 1, 2, EntryKind::Application, "kept")})
                   .ok());
-  ASSERT_TRUE(storage->save_snapshot(image_of(LogId{1, 1, 2}, Membership{{1, 2}}, *bytes)).ok());
+  ASSERT_TRUE(storage->append({entry(2, 1, 3, EntryKind::Application, "suffix")}).ok());
+  ASSERT_TRUE(test::save_snapshot(*storage, image_of(LogId{1, 1, 2}, Membership{{1, 2}}, *bytes)).ok());
   ASSERT_EQ(storage->read(1, 10).value().size(), 3u);
 
   auto machine = std::make_shared<MemoryStateMachine>();
@@ -690,7 +663,7 @@ TEST_P(SnapshotCluster, RestartRestoresSnapshotAndReplaysTheSuffix) {
       },
       30))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
   ASSERT_TRUE(cluster.node(1).write("later").ok());
   ASSERT_TRUE(cluster.until(
       [&] { return cluster.machine(2).data().size() == 3 && cluster.machine(3).data().size() == 3; },
@@ -731,7 +704,7 @@ TEST_P(SnapshotCluster, UncommittedSuffixIsNotCompacted) {
       << cluster.debug();
   cluster.isolate(1);
   ASSERT_TRUE(cluster.node(1).write("transient").ok()) << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
 
   const auto meta = cluster.node(1).snapshot_meta();
   ASSERT_TRUE(meta.has_value());
@@ -761,7 +734,7 @@ TEST_P(SnapshotCluster, LaggingFollowerCatchesUpFromASnapshot) {
       [&] { return cluster.machine(1).data().size() == 2 && cluster.machine(2).data().size() == 2; },
       20))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
   ASSERT_TRUE(cluster.node(1).write("gamma").ok());
   ASSERT_TRUE(cluster.until([&] { return cluster.machine(2).data().size() == 3; }, 20))
       << cluster.debug();
@@ -796,7 +769,7 @@ TEST_P(SnapshotCluster, NewVoterCatchesUpFromASnapshot) {
       [&] { return cluster.machine(2).data().size() == 2 && cluster.machine(3).data().size() == 2; },
       20))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
   EXPECT_FALSE(cluster.log_contains(1, "alpha"));
 
   cluster.add_node(4);
@@ -822,7 +795,7 @@ TEST_P(SnapshotCluster, FollowerCompactsLocallyAndStillReplicates) {
   ASSERT_TRUE(cluster.until([&] { return cluster.machine(2).data().size() == 1; }, 20))
       << cluster.debug();
   ASSERT_EQ(cluster.node(2).role(), Role::Follower);
-  ASSERT_TRUE(cluster.node(2).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(2).ok()) << cluster.debug();
   EXPECT_FALSE(cluster.log_contains(2, "kept"));
   EXPECT_TRUE(cluster.log_contains(1, "kept"));
   ASSERT_EQ(cluster.machine(2).data().size(), 1u);
@@ -834,26 +807,6 @@ TEST_P(SnapshotCluster, FollowerCompactsLocallyAndStillReplicates) {
       20))
       << cluster.debug();
   EXPECT_TRUE(cluster.log_contains(2, "next"));
-}
-
-TEST(SnapshotCluster, ThresholdCompactsASingleNode) {
-  Config config = test::fast_config(2);
-  config.snapshot_threshold = 2;
-  test::Cluster cluster({1}, config, false);
-  ASSERT_TRUE(cluster.until([&] { return cluster.node(1).role() == Role::Leader; }, 5))
-      << cluster.debug();
-  EXPECT_FALSE(cluster.node(1).snapshot_meta().has_value());
-  ASSERT_TRUE(cluster.node(1).write("one").ok());
-  ASSERT_TRUE(cluster.node(1).snapshot_meta().has_value()) << cluster.debug();
-  EXPECT_EQ(cluster.node(1).compacted_index(), cluster.node(1).last_log_index());
-  EXPECT_FALSE(cluster.log_contains(1, "one"));
-  ASSERT_EQ(cluster.machine(1).data().size(), 1u);
-  EXPECT_EQ(cluster.machine(1).data().front(), "one");
-  EXPECT_EQ(cluster.node(1).trigger_snapshot().error(), Error::Rejected);
-
-  cluster.restart(1);
-  ASSERT_EQ(cluster.machine(1).data().size(), 1u);
-  EXPECT_EQ(cluster.machine(1).data().front(), "one");
 }
 
 TEST(EngineSnapshot, CompactedRejectionAdvancesTheProbe) {
@@ -890,7 +843,7 @@ TEST(EngineSnapshot, CompactedRejectionAdvancesTheProbe) {
 TEST(EngineSnapshot, CompactedJointStillFinishes) {
   Engine engine(1, pinned(4));
   const Membership joint = Membership::joint_of({1, 2, 3}, {1, 2, 4});
-  engine.recover(joint, Vote{}, {}, 2, image_of(LogId{1, 1, 2}, joint, "state"));
+  engine.recover(joint, Vote{}, {}, 2, info_of(image_of(LogId{1, 1, 2}, joint, "state")));
   EXPECT_TRUE(engine.membership().is_joint());
   become_leader(engine);
   ASSERT_EQ(engine.role(), Role::Leader) << engine.debug();
@@ -923,8 +876,6 @@ class CursorMachine final : public RaftStateMachine {
 
   LogIndex last_applied() const override { return last_; }
 
-  Result<std::string> build_snapshot() override { return Result<std::string>::success({}); }
-
   Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
     ++installs;
     if (meta.last_included.index < last_) {
@@ -947,7 +898,7 @@ TEST(NodeSnapshot, KeepsAStateMachineAheadOfTheSnapshot) {
   const LogEntry first = entry(1, 1, 1, EntryKind::Application, "a");
   const LogEntry second = entry(1, 1, 2, EntryKind::Application, "b");
   ASSERT_TRUE(storage->append({first, second}).ok());
-  ASSERT_TRUE(storage->save_snapshot(image_of(first.id, Membership{{1}}, "state")).ok());
+  ASSERT_TRUE(test::save_snapshot(*storage, image_of(first.id, Membership{{1}}, "state")).ok());
 
   auto machine = std::make_shared<CursorMachine>(2);
   RaftNode node(1, pinned(6), storage, machine, nullptr);
@@ -956,6 +907,167 @@ TEST(NodeSnapshot, KeepsAStateMachineAheadOfTheSnapshot) {
   EXPECT_EQ(machine->last_applied(), 2u);
   ASSERT_EQ(node.log().size(), 1u);
   EXPECT_EQ(node.log().front().id.index, 2u);
+}
+
+// Executes a write on the leader and snapshots it before it commits.
+SnapshotMeta snapshot_uncommitted(test::Cluster& cluster, NodeId leader, const std::string& data) {
+  const Result<LogIndex> index = cluster.node(leader).write(data);
+  EXPECT_TRUE(index.ok());
+  Result<SnapshotFile> file = cluster.node(leader).begin_snapshot(*cluster.node(leader).log_id(index.value()));
+  EXPECT_TRUE(file.ok()) << file.error();
+  EXPECT_TRUE(cluster.node(leader).finish_snapshot(file.value().meta).ok());
+  EXPECT_TRUE(cluster.node(leader).snapshot_pending(file.value().meta));
+  EXPECT_FALSE(cluster.node(leader).snapshot_meta().has_value());
+  return file.value().meta;
+}
+
+TEST(NodeSnapshot, AnUncommittedSnapshotTakesEffectOnceItsEntryCommits) {
+  test::Cluster cluster({1, 2, 3}, test::fast_config(8), true, test::StorageMode::File);
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 30)) << cluster.debug();
+  const SnapshotMeta meta = snapshot_uncommitted(cluster, 1, "later");
+  cluster.tick_n(2);
+  EXPECT_FALSE(cluster.node(1).snapshot_pending(meta));
+  ASSERT_TRUE(cluster.node(1).snapshot_meta().has_value()) << cluster.debug();
+  EXPECT_EQ(cluster.node(1).snapshot_meta()->last_included, meta.last_included);
+}
+
+TEST(NodeSnapshot, AnUncommittedSnapshotIsDiscardedWhenItsEntryIsReplaced) {
+  test::Cluster cluster({1, 2, 3}, test::fast_config(8), true, test::StorageMode::File);
+  ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 30)) << cluster.debug();
+  cluster.isolate(1);
+  const SnapshotMeta meta = snapshot_uncommitted(cluster, 1, "lost");
+  const auto other_leader = [&] {
+    return cluster.node(2).role() == Role::Leader || cluster.node(3).role() == Role::Leader;
+  };
+  ASSERT_TRUE(cluster.until(other_leader, 40)) << cluster.debug();
+  ASSERT_TRUE(cluster.node(cluster.node(2).role() == Role::Leader ? 2 : 3).write("won").ok());
+  cluster.heal();
+  ASSERT_TRUE(cluster.until([&] { return cluster.machine(1).data().size() == 1; }, 20))
+      << cluster.debug();
+  EXPECT_FALSE(cluster.node(1).snapshot_pending(meta));
+  EXPECT_FALSE(cluster.node(1).snapshot_meta().has_value());
+  EXPECT_FALSE(std::filesystem::exists(cluster.data_directory(1) / "metadata.tmp"));
+}
+
+// An id that is no longer the entry at that index must not be snapshotted.
+TEST(NodeSnapshot, RejectsAStaleId) {
+  test::Cluster cluster({1}, test::fast_config(2), false);
+  ASSERT_TRUE(cluster.until([&] { return cluster.node(1).role() == Role::Leader; }, 5));
+  ASSERT_TRUE(cluster.node(1).write("a").ok());
+  LogId stale = *cluster.node(1).log_id(2);
+  --stale.term;
+  EXPECT_EQ(cluster.node(1).begin_snapshot(stale).error(), Error::Rejected);
+  EXPECT_EQ(cluster.node(1).begin_snapshot(LogId{1, 1, 9}).error(), Error::Rejected);
+}
+
+// Within the retained log a follower gets entries; past it, the image.
+TEST(NodeSnapshot, RetentionDecidesBetweenLogAndImage) {
+  for (const bool within : {true, false}) {
+    Config config = test::fast_config(8);
+    config.log_retain_bytes = within ? 1 << 20 : 100;
+    config.max_snapshot_chunk = 7;
+    test::Cluster cluster({1, 2, 3}, config, true, test::StorageMode::File);
+    ASSERT_TRUE(cluster.until([&] { return cluster.agreed_on(1); }, 30)) << cluster.debug();
+    cluster.isolate(3);
+    for (int i = 0; i < 10; ++i) {
+      ASSERT_TRUE(cluster.node(1).write("row" + std::to_string(i)).ok());
+    }
+    ASSERT_TRUE(cluster.until([&] { return cluster.machine(1).data().size() == 10; }, 10));
+    ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
+    if (within) {
+      EXPECT_EQ(cluster.node(1).first_available_index(), 1u);
+    } else {
+      // 48 bytes a row: two of them fit under the 100 retained.
+      EXPECT_EQ(cluster.node(1).first_available_index(), cluster.node(1).compacted_index() - 1);
+    }
+    cluster.heal();
+    ASSERT_TRUE(cluster.until([&] { return cluster.machine(3).data() == cluster.machine(1).data(); }, 60))
+        << cluster.debug();
+    EXPECT_EQ(cluster.node(3).snapshot_meta().has_value(), !within);
+    cluster.restart(3);
+    ASSERT_TRUE(cluster.until([&] { return cluster.machine(3).data() == cluster.machine(1).data(); }, 60))
+        << cluster.debug();
+  }
+}
+
+// The disk as a crash leaves it at each step of writing, receiving, adopting
+// and purging: every one must reopen with all ten rows.
+TEST(NodeSnapshot, SurvivesACrashAtEveryStep) {
+  Config config = pinned(4);
+  MemoryStateMachine full;
+  std::vector<LogEntry> log{entry(1, 1, 1, EntryKind::Blank)};
+  ASSERT_TRUE(full.apply(log.back()).ok());
+  for (LogIndex index = 2; index <= 11; ++index) {
+    log.push_back(app(index, "row" + std::to_string(index)));
+    ASSERT_TRUE(full.apply(log.back()).ok());
+  }
+  MemoryStateMachine part;
+  for (std::size_t i = 0; i < 6; ++i) {
+    ASSERT_TRUE(part.apply(log[i]).ok());
+  }
+  const std::string newer = full.build_snapshot().value();
+  const test::Snapshot older = image_of(log[5].id, Membership{{1}}, part.build_snapshot().value());
+
+  enum Crash { ChildHalfWritten, Received, RenamedNotNamed, AdoptedNotPurged, PurgedHalfway, Count };
+  for (int crash = 0; crash < Count; ++crash) {
+    TempDir dir;
+    const auto path = dir.path();
+    {
+      FileLogStorage storage(path, 1);
+      ASSERT_TRUE(storage.save_membership(Membership{{1}}).ok());
+      ASSERT_TRUE(storage.save_vote(Vote{{1, 1}, true}).ok());
+      for (const LogEntry& item : log) {
+        ASSERT_TRUE(storage.append({item}).ok());
+      }
+      ASSERT_TRUE(test::save_snapshot(storage, older).ok());
+      if (crash == AdoptedNotPurged || crash == PurgedHalfway) {
+        ASSERT_TRUE(test::save_snapshot(storage, image_of(log.back().id, Membership{{1}}, newer)).ok());
+      }
+    }
+    switch (crash) {
+      case ChildHalfWritten:
+        write_bytes(path / "metadata.tmp", newer.substr(0, newer.size() / 2));
+        break;
+      case Received:
+        write_bytes(path / "metadata.recv", newer.substr(0, newer.size() / 2));
+        break;
+      case RenamedNotNamed:
+        write_bytes(path / "metadata.11", newer);
+        break;
+      case PurgedHalfway:
+        for (int i = 1; i <= 7; ++i) {
+          std::filesystem::remove(path / ("log." + std::to_string(i)));
+        }
+        break;
+      default:
+        break;
+    }
+    auto storage = std::make_shared<FileLogStorage>(path, 1);
+    auto machine = std::make_shared<MemoryStateMachine>();
+    RaftNode node(1, config, storage, machine, nullptr);
+    ASSERT_TRUE(node.initialized()) << crash;
+    for (int i = 0; i < 10; ++i) {
+      node.tick();
+    }
+    EXPECT_EQ(machine->data(), full.data()) << crash;
+    EXPECT_FALSE(std::filesystem::exists(path / "metadata.tmp")) << crash;
+    EXPECT_FALSE(std::filesystem::exists(path / "metadata.recv")) << crash;
+    const bool adopted = crash == AdoptedNotPurged || crash == PurgedHalfway;
+    EXPECT_EQ(std::filesystem::exists(path / "metadata.6"), !adopted) << crash;
+    EXPECT_EQ(std::filesystem::exists(path / "metadata.11"), adopted) << crash;
+    EXPECT_EQ(node.first_available_index(), adopted ? 12u : 7u) << crash;
+  }
+}
+
+TEST(NodeSnapshot, AMissingImageFailsTheOpen) {
+  TempDir dir;
+  {
+    FileLogStorage storage(dir.path());
+    ASSERT_TRUE(test::save_snapshot(storage, image_of(LogId{1, 1, 2}, Membership{{1}}, "state")).ok());
+  }
+  std::filesystem::resize_file(dir.path() / "metadata.2", 1);
+  FileLogStorage storage(dir.path());
+  EXPECT_FALSE(storage.load_snapshot().ok());
 }
 
 INSTANTIATE_TEST_SUITE_P(

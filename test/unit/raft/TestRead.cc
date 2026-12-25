@@ -23,6 +23,7 @@ Config pinned(int timeout) {
   config.election_timeout_min = timeout;
   config.election_timeout_max = timeout;
   config.enable_pre_vote = true;
+  config.log_retain_bytes = 0;
   return config;
 }
 
@@ -265,8 +266,6 @@ class WatchMachine final : public RaftStateMachine {
 
   LogIndex last_applied() const override { return last_applied_; }
 
-  Result<std::string> build_snapshot() override { return Result<std::string>::success({}); }
-
   Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
     if (meta.last_included.index < last_applied_) {
       return Result<void>::failure(Error::Rejected);
@@ -389,7 +388,7 @@ TEST(LinearizableRead, SmallerCommitQuorumConfirmsWithOneFollower) {
   cluster.isolate(1);
   const Result<std::uint64_t> started = cluster.node(1).linearizable_read();
   ASSERT_TRUE(started.ok()) << started.error();
-  cluster.tick_n(6);
+  cluster.tick_n(3);
   EXPECT_EQ(cluster.node(1).poll_linearizable_read(started.value()).error(), Error::Pending)
       << cluster.debug();
 
@@ -418,7 +417,7 @@ TEST(LinearizableRead, MissingCommitQuorumDoesNotSucceed) {
   cluster.partition({{1, 2}, {3}});
   const Result<std::uint64_t> started = cluster.node(1).linearizable_read();
   ASSERT_TRUE(started.ok()) << started.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
   EXPECT_EQ(cluster.node(1).poll_linearizable_read(started.value()).error(), Error::Pending)
       << cluster.debug();
 
@@ -466,6 +465,9 @@ TEST(ReadAfterPartition, OldLeaderDoesNotServeStaleLeadership) {
       << cluster.debug();
 
   cluster.partition({{1}, {2, 3}});
+  // Started before the cut-off leader notices that it lost its quorum.
+  const Result<std::uint64_t> stale = cluster.node(1).linearizable_read();
+  ASSERT_TRUE(stale.ok()) << stale.error();
   ASSERT_TRUE(cluster.until(
       [&] {
         const bool node2 = cluster.node(2).role() == Role::Leader && cluster.node(3).current_leader() == 2;
@@ -484,13 +486,9 @@ TEST(ReadAfterPartition, OldLeaderDoesNotServeStaleLeadership) {
   EXPECT_GE(cluster.machine(leader).last_applied(), seen.value());
   EXPECT_TRUE(applied_row(cluster, leader, "kept"));
 
-  EXPECT_EQ(cluster.node(1).role(), Role::Leader) << cluster.debug();
-  EXPECT_EQ(cluster.node(1).lease_read().error(), Error::LeaseExpired) << cluster.debug();
-  const Result<std::uint64_t> stale = cluster.node(1).linearizable_read();
-  ASSERT_TRUE(stale.ok()) << stale.error();
-  cluster.tick_n(4);
-  EXPECT_EQ(cluster.node(1).poll_linearizable_read(stale.value()).error(), Error::Pending)
-      << cluster.debug();
+  EXPECT_NE(cluster.node(1).role(), Role::Leader) << cluster.debug();
+  EXPECT_EQ(cluster.node(1).lease_read().error(), Error::NotLeader) << cluster.debug();
+  EXPECT_EQ(cluster.node(1).linearizable_read().error(), Error::NotLeader);
 
   bool served = false;
   cluster.heal();
@@ -548,7 +546,7 @@ TEST(ReadApi, LearnerAcksDoNotConfirmALinearizableRead) {
   cluster.partition({{1, 4}, {2}, {3}});
   const Result<std::uint64_t> started = cluster.node(1).linearizable_read();
   ASSERT_TRUE(started.ok()) << started.error();
-  cluster.tick_n(8);
+  cluster.tick_n(3);
   EXPECT_EQ(cluster.node(1).poll_linearizable_read(started.value()).error(), Error::Pending)
       << cluster.debug();
 
@@ -571,7 +569,7 @@ TEST(ReadAfterSnapshot, RestartStillServesTheCompactedPrefix) {
       },
       20))
       << cluster.debug();
-  ASSERT_TRUE(cluster.node(1).trigger_snapshot().ok()) << cluster.debug();
+  ASSERT_TRUE(cluster.snapshot(1).ok()) << cluster.debug();
   EXPECT_GE(cluster.node(1).compacted_index(), written.value());
   EXPECT_TRUE(applied_row(cluster, 1, "kept"));
 
@@ -664,9 +662,7 @@ class CallbackMachine final : public RaftStateMachine {
     return Result<void>::success();
   }
 
-  LogIndex last_applied() const override { return last_; }
-  Result<std::string> build_snapshot() override { return Result<std::string>::success({}); }
-  Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
+  LogIndex last_applied() const override { return last_; }  Result<void> install_snapshot(const SnapshotMeta& meta, std::string_view) override {
     if (meta.last_included.index < last_) {
       return Result<void>::failure(Error::Rejected);
     }

@@ -122,7 +122,7 @@ TEST(Engine, LeadershipTransferVoteBypassesOnlyTheAuthorizingLeaderLease) {
 
   Engine follower(3, pinned(6));
   const Vote followed = leader.vote();
-  follower.recover(Membership{{1, 2, 3}}, followed, leader.log());
+  follower.recover(Membership{{1, 2, 3}}, followed, {leader.log().begin(), leader.log().end()});
   AppendEntriesRequest heartbeat;
   heartbeat.vote = followed;
   heartbeat.prev_log_id = leader.log().back().id;
