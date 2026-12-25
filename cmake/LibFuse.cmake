@@ -22,11 +22,14 @@ else()
   set(_libfuse_build_type plain)
 endif()
 
-set(LIBFUSE_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/third_party/libfuse")
-set(LIBFUSE_INSTALL_DIR "${LIBFUSE_BINARY_DIR}/install")
+# Meson --wipe deletes the whole build dir. Keep ExternalProject stamps and
+# staged headers beside it, not inside it.
+set(LIBFUSE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/third_party/libfuse")
+set(LIBFUSE_BINARY_DIR "${LIBFUSE_ROOT}/build")
+set(LIBFUSE_INSTALL_DIR "${LIBFUSE_ROOT}/install")
 set(LIBFUSE_STATIC_LIB "${LIBFUSE_BINARY_DIR}/lib/libfuse3.a")
 # Installed layout is <includedir>/fuse3/*.h; stage that so #include <fuse3/fuse.h> works.
-set(LIBFUSE_HEADER_DIR "${LIBFUSE_BINARY_DIR}/include")
+set(LIBFUSE_HEADER_DIR "${LIBFUSE_ROOT}/include")
 set(_libfuse_public_headers fuse.h fuse_common.h fuse_lowlevel.h fuse_opt.h cuse_lowlevel.h fuse_log.h)
 
 file(MAKE_DIRECTORY "${LIBFUSE_HEADER_DIR}/fuse3")
@@ -35,7 +38,7 @@ foreach(_h ${_libfuse_public_headers})
 endforeach()
 
 ExternalProject_Add(libfuse_project
-  PREFIX "${LIBFUSE_BINARY_DIR}/ep"
+  PREFIX "${LIBFUSE_ROOT}/ep"
   SOURCE_DIR "${LIBFUSE_SOURCE_DIR}"
   BINARY_DIR "${LIBFUSE_BINARY_DIR}"
   INSTALL_DIR "${LIBFUSE_INSTALL_DIR}"
@@ -51,7 +54,8 @@ ExternalProject_Add(libfuse_project
     "${NINJA_EXECUTABLE}" -C "${LIBFUSE_BINARY_DIR}"
   BUILD_BYPRODUCTS "${LIBFUSE_STATIC_LIB}" "${LIBFUSE_BINARY_DIR}/libfuse_config.h"
   INSTALL_COMMAND ""
-  BUILD_ALWAYS OFF)
+  # Nested ninja decides whether libfuse sources changed; ExternalProject cannot see them.
+  BUILD_ALWAYS ON)
 ExternalProject_Add_StepDependencies(libfuse_project configure "${CMAKE_CURRENT_LIST_DIR}/ConfigureLibFuse.cmake")
 
 # fuse_common.h includes "libfuse_config.h"; meson writes that into the build dir.
@@ -60,7 +64,7 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
           "${LIBFUSE_BINARY_DIR}/libfuse_config.h"
           "${LIBFUSE_HEADER_DIR}/fuse3/libfuse_config.h"
-  DEPENDS libfuse_project
+  DEPENDS libfuse_project "${LIBFUSE_BINARY_DIR}/libfuse_config.h"
   VERBATIM)
 add_custom_target(libfuse_headers ALL DEPENDS "${LIBFUSE_HEADER_DIR}/fuse3/libfuse_config.h")
 
