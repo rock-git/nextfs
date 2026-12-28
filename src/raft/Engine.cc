@@ -1606,6 +1606,25 @@ bool Engine::ready() const {
   return leading_ && role_ == Role::Leader && commit_index_ >= term_start_ && last_applied_ >= term_start_;
 }
 
+bool Engine::voters_matched(LogIndex index) const {
+  if (!leading_) {
+    return false;
+  }
+  for (NodeId voter : membership_.voters()) {
+    if (voter == id_) {
+      if (durable_index() < index) {
+        return false;
+      }
+      continue;
+    }
+    const auto found = progress_.find(voter);
+    if (found == progress_.end() || found->second.match_index < index) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::size_t Engine::payload_bytes(LogIndex after, LogIndex upto) const {
   std::size_t bytes = 0;
   for (LogIndex index = after + 1; index <= upto; ++index) {

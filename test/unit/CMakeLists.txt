@@ -47,3 +47,8 @@ target_link_libraries(unit_test_meta_server PRIVATE nextfs-meta-server gtest_mai
 target_include_directories(unit_test_meta_server PRIVATE ${PROJECT_SOURCE_DIR})
 target_compile_options(unit_test_meta_server PRIVATE -Wall -Wextra -Werror)
 add_test(NAME unit_test_meta_server COMMAND unit_test_meta_server)
+
+file(GLOB META_RPC_TESTS CONFIGURE_DEPENDS meta_rpc/*.cc)
+nextfs_rpc_add_test(unit_test_meta_rpc ${META_RPC_TESTS})
+target_link_libraries(unit_test_meta_rpc PRIVATE nextfs-meta-rpc nextfs-meta-client)
+add_test(NAME unit_test_meta_rpc COMMAND unit_test_meta_rpc)

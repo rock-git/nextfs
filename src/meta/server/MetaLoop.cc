@@ -2,14 +2,22 @@
 
 #include <cstdio>
 #include <ctime>
+#include <random>
 #include <utility>
 
 #include <unistd.h>
+
+#include "meta/core/Changelog.h"
 
 namespace nextfs::meta {
 namespace {
 
 constexpr auto kSlowRound = std::chrono::milliseconds(500);
+constexpr std::size_t kExpiryBatch = 1000;
+
+std::uint64_t ticksIn(std::chrono::milliseconds span, std::chrono::milliseconds tick) {
+  return std::max<std::uint64_t>(1, span / tick);
+}
 
 }  // namespace
 
@@ -18,7 +26,8 @@ MetaLoop::MetaLoop(raft::NodeId id, Options options, std::shared_ptr<raft::RaftL
     : id_(id),
       options_(std::move(options)),
       flush_(std::move(flush)),
-      machine_(std::make_shared<MetaStateMachine>(options_.core)) {
+      machine_(std::make_shared<MetaStateMachine>(options_.core)),
+      leases_(ticksIn(options_.sessionLease, options_.tick)) {
   writer_ = std::make_shared<raft::LogWriter>(
       std::move(storage), [this](std::uint64_t epoch, raft::LogIndex index) { push(Durable{epoch, index}); },
       [this](bool received, bool ok) { push(Adopted{received, ok}); });
@@ -28,6 +37,7 @@ MetaLoop::MetaLoop(raft::NodeId id, Options options, std::shared_ptr<raft::RaftL
   node_->set_manual_apply();
   saver_ = std::make_unique<SnapshotSaver>(options_.snapshot, size,
                                            id_ * 2654435761u + static_cast<std::uint64_t>(::getpid()));
+  publish();  // peers may ask before the loop runs
 }
 
 raft::Result<void> MetaLoop::initialize(raft::Membership membership) {
@@ -52,7 +62,19 @@ bool MetaLoop::deliver(raft::Envelope message) {
   return true;
 }
 
-void MetaLoop::post(Post fn) { push(std::move(fn)); }
+void MetaLoop::post(Post fn) {
+  {
+    std::lock_guard lock(mutex_);
+    if (stopping_) return;
+    events_.push_back(std::move(fn));
+  }
+  wake_.notify_one();
+}
+
+MetaLoop::Info MetaLoop::info() const {
+  std::lock_guard lock(mutex_);
+  return info_;
+}
 
 void MetaLoop::submit(Request request, Done done) {
   raft::Error refused = raft::Error::Busy;
@@ -83,7 +105,7 @@ void MetaLoop::stop() {
 bool MetaLoop::mayServe() const {
   // Past the uncommitted limit reads stop too: the leader has most likely lost its followers.
   return node_->ready() && !node_->leader_transfer_active() &&
-         node_->uncommitted_bytes() <= options_.maxUncommittedBytes;
+         node_->uncommitted_bytes() <= options_.maxUncommittedBytes && machine_->core().cluster() != 0;
 }
 
 int MetaLoop::run() {
@@ -106,10 +128,12 @@ int MetaLoop::run() {
 
   const int code = broken_ || node_->failed() ? 1 : 0;
   std::deque<Client> clients;
+  std::deque<Event> events;  // destroyed unrun, which tells whoever posted them
   {
     std::lock_guard lock(mutex_);
     stopping_ = true;
     clients.swap(clients_);
+    events.swap(events_);
   }
   for (auto &client : clients) client.done(raft::Error::NotLeader);
   for (auto &waiting : waiting_) waiting.done(raft::Error::NotLeader);
@@ -148,6 +172,7 @@ void MetaLoop::round() {
   settle();
   saver_->poll(*node_, *machine_);
   if (flush_) flush_();
+  publish();
 
   if (const auto took = std::chrono::steady_clock::now() - started; took > kSlowRound) {
     std::fprintf(stderr, "meta: slow loop round: %lld ms\n",
@@ -167,12 +192,11 @@ void MetaLoop::handle(Event event) {
   }
 }
 
-raft::LogIndex MetaLoop::execute(const Request &request) {
+void MetaLoop::execute(const std::function<void(MetaCore &)> &change) {
   machine_->syncVersion(*node_);
   MetaCore &core = machine_->core();
-  request(core);
+  change(core);
   auto lines = core.takeLog();
-  if (lines.empty()) return 0;
   raft::LogIndex index = core.version() - lines.size();
   for (auto &line : lines) {
     machine_->executed({node_->term(), id_, ++index});
@@ -181,10 +205,15 @@ raft::LogIndex MetaLoop::execute(const Request &request) {
       std::fprintf(stderr, "meta: executed entry %llu could not be logged\n",
                    static_cast<unsigned long long>(index));
       broken_ = true;
-      return 0;
+      return;
     }
   }
-  return index;
+}
+
+void MetaLoop::followTerm() {
+  if (node_->term() == leasesTerm_) return;
+  leases_.clear();
+  leasesTerm_ = node_->term();
 }
 
 void MetaLoop::serve(Client client) {
@@ -192,12 +221,15 @@ void MetaLoop::serve(Client client) {
     client.done(raft::Error::NotLeader);
     return;
   }
-  const auto index = execute(client.request);
-  if (index != 0) {
-    waiting_.push_back({index, node_->term(), std::move(client.done)});
-  } else if (!broken_) {
-    // A read. It does not wait for the writes before it (section 17).
+  followTerm();
+  Release release = Release::kNow;
+  execute([&](MetaCore &core) { release = client.request(core, leases_); });
+  if (broken_) {
+    client.done(raft::Error::NotLeader);
+  } else if (release == Release::kNow) {
     client.done(raft::Error::Ok);
+  } else {
+    waiting_.push_back({node_->last_log_index(), node_->term(), std::move(client.done)});
   }
 }
 
@@ -205,15 +237,49 @@ void MetaLoop::tick() {
   node_->tick();
   if (node_->failed()) return;
   // The namespace's own periodic work. A leader's share goes into the log like any write.
-  const auto now = static_cast<std::uint32_t>(std::time(nullptr));
+  Context ctx;
+  ctx.ts = static_cast<std::uint32_t>(std::time(nullptr));
   if (mayServe()) {
-    execute([now](MetaCore &core) {
-      core.freeInodes(now);
-      core.updateChecksum(now, true);
+    followTerm();
+    leases_.tick();
+    const bool sweep = ++ticksSinceExpiry_ >= ticksIn(std::chrono::seconds(1), options_.tick);
+    if (sweep) ticksSinceExpiry_ = 0;
+    execute([&](MetaCore &core) {
+      core.freeInodes(ctx.ts);
+      core.updateChecksum(ctx.ts, true);
+      if (!sweep) return;
+      for (const auto id : leases_.expired(core.sessions(), kExpiryBatch)) {
+        (void)core.closeSession(ctx, id);
+        leases_.forget(id);
+      }
     });
-  } else {
-    machine_->core().updateChecksum(now, false);
+    return;
   }
+  machine_->core().updateChecksum(ctx.ts, false);
+  // The first leader names the cluster, once it has seen every voter (section 9.2).
+  if (node_->ready() && machine_->core().cluster() == 0 && node_->voters_matched(node_->last_log_index())) {
+    std::random_device random;
+    const auto cluster = (std::uint64_t{random()} << 32 | random()) | 1;
+    execute([&](MetaCore &core) { (void)core.setCluster(ctx, cluster); });
+  }
+}
+
+std::uint64_t MetaLoop::knownCluster() const {
+  if (const auto cluster = machine_->core().cluster()) return cluster;
+  if (info_.cluster) return info_.cluster;  // seen once is enough; only this thread writes info_
+  // Until there is a cluster the log holds next to nothing, so looking through it every round is cheap.
+  for (const auto &entry : node_->log()) {
+    if (const auto cluster = clusterOfLine(entry.data)) return cluster;
+  }
+  return 0;
+}
+
+void MetaLoop::publish() {
+  const auto &membership = node_->membership();
+  Info info{node_->role(),  node_->term(),       node_->current_leader().value_or(0),
+            knownCluster(), membership.voters(), membership.learners()};
+  std::lock_guard lock(mutex_);
+  if (info_ != info) info_ = std::move(info);
 }
 
 void MetaLoop::settle() {

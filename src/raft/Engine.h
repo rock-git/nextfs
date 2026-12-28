@@ -215,6 +215,8 @@ class Engine {
   StepResult take_applies(std::size_t max);
   // Leader, with this term's first entry committed and applied.
   bool ready() const;
+  // Leader only: whether every voter is known to hold the log through `index`.
+  bool voters_matched(LogIndex index) const;
   // Payload bytes a leader has appended and not yet committed; 0 elsewhere.
   std::size_t uncommitted_bytes() const { return leading_ ? uncommitted_bytes_ : 0; }
   VoteStep on_pre_vote(const VoteRequest& request);

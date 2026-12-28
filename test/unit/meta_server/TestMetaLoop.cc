@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -40,6 +41,11 @@ class Zone {
     root_ = std::filesystem::temp_directory_path() /
             ("metaloop-" + std::to_string(::getpid()) + "-" + std::to_string(sequence++));
     for (const auto id : ids) start(id);
+    // A new cluster serves only once its first leader has seen every voter, so faults come after that.
+    EXPECT_TRUE(eventually([&] {
+      return std::any_of(replicas_.begin(), replicas_.end(),
+                         [](const auto &r) { return r.second->loop->info().cluster != 0; });
+    }));
   }
 
   ~Zone() {
@@ -151,13 +157,14 @@ class Zone {
   std::future<raft::Error> create(raft::NodeId id, const std::string &name) {
     auto promise = std::make_shared<std::promise<raft::Error>>();
     loop(id).submit(
-        [name](MetaCore &core) {
+        [name](MetaCore &core, SessionLeases &) {
           Entry entry;
           Context ctx;
           ctx.ts = 100;
           if (const auto st = core.create(ctx, kRootInode, name, kDir, 0755, 022, 0, 0, entry); st != kOk) {
             std::fprintf(stderr, "create %s: status %d\n", name.c_str(), static_cast<int>(st));
           }
+          return MetaLoop::Release::kCommitted;
         },
         [promise](raft::Error error) { promise->set_value(error); });
     return promise->get_future();
@@ -394,6 +401,105 @@ TEST(MetaLoop, RandomFaultsLoseNoAcknowledgedWrite) {
   EXPECT_GT(state.compacted, 0u);
   std::printf("acknowledged %d of %zu, %d restarts after a conflict, snapshot at %llu\n", acknowledged, sent.size(),
               restarts, static_cast<unsigned long long>(state.compacted));
+}
+
+// Submits and waits for the release. Pending: not released within `limit`.
+raft::Error submit(MetaLoop &loop, MetaLoop::Request request, std::chrono::milliseconds limit = 10s) {
+  auto promise = std::make_shared<std::promise<raft::Error>>();
+  auto future = promise->get_future();
+  loop.submit(std::move(request), [promise](raft::Error error) { promise->set_value(error); });
+  return future.wait_for(limit) == std::future_status::ready ? future.get() : raft::Error::Pending;
+}
+
+std::uint32_t openSession(MetaLoop &loop, bool renew = true) {
+  auto id = std::make_shared<std::uint32_t>(0);
+  EXPECT_EQ(submit(loop,
+                   [id, renew](MetaCore &core, SessionLeases &leases) {
+                     Context ctx;
+                     ctx.ts = 100;
+                     EXPECT_EQ(core.openSession(ctx, "volume", true, 0, "test", *id), kOk);
+                     if (renew) leases.renew(*id, 0);
+                     return MetaLoop::Release::kCommitted;
+                   }),
+            raft::Error::Ok);
+  return *id;
+}
+
+bool hasSession(MetaLoop &loop, std::uint32_t id) {
+  auto found = std::make_shared<std::promise<bool>>();
+  loop.post([found, id](raft::RaftNode &, MetaCore &core) { found->set_value(core.session(id) != nullptr); });
+  return found->get_future().get();
+}
+
+MetaLoop::Options shortLease() {
+  auto options = Zone::fast();
+  options.sessionLease = 1500ms;
+  return options;
+}
+
+TEST(MetaLoop, TheFirstLeaderNamesTheClusterOnceEveryVoterIsThere) {
+  Zone zone;
+  const auto leader = zone.leader();
+  ASSERT_TRUE(zone.write(leader, "a"));
+  const auto cluster = zone.loop(leader).info().cluster;
+  EXPECT_NE(cluster, 0u);
+  EXPECT_EQ(zone.loop(leader).info().leader, leader);
+  ASSERT_TRUE(zone.converged());
+  for (raft::NodeId id : {1, 2, 3}) {
+    ASSERT_TRUE(Zone::eventually([&] { return zone.loop(id).info().cluster == cluster; })) << id;
+  }
+}
+
+// An answer that rests on an uncommitted change waits for it, whether it succeeded or not.
+TEST(MetaLoop, HoldsAnAnswerUntilWhatItSawIsCommitted) {
+  Zone zone;
+  const auto leader = zone.leader();
+  ASSERT_TRUE(zone.write(leader, "a"));
+  zone.cut(leader);
+  auto unseen = zone.create(leader, "b");
+  // Cut off, it is still leader for a moment, and "b" is in memory only.
+  auto failed = zone.create(leader, "b");
+  EXPECT_EQ(submit(zone.loop(leader),
+                   [](MetaCore &, SessionLeases &) { return MetaLoop::Release::kNow; }),
+            raft::Error::Ok);
+  EXPECT_EQ(failed.get(), raft::Error::NotLeader);
+  EXPECT_EQ(unseen.get(), raft::Error::NotLeader);
+}
+
+TEST(MetaLoop, ExpiresAnIdleSessionAndKeepsARenewedOne) {
+  Zone zone(shortLease());
+  const auto leader = zone.leader();
+  const auto idle = openSession(zone.loop(leader));
+  const auto busy = openSession(zone.loop(leader));
+  const auto silent = openSession(zone.loop(leader), false);  // never renewed in this term
+  ASSERT_TRUE(Zone::eventually([&] {
+    (void)submit(zone.loop(leader), [busy](MetaCore &, SessionLeases &leases) {
+      leases.renew(busy, 0);
+      return MetaLoop::Release::kNow;
+    });
+    return !hasSession(zone.loop(leader), idle) && !hasSession(zone.loop(leader), silent);
+  }));
+  EXPECT_TRUE(hasSession(zone.loop(leader), busy));
+  ASSERT_TRUE(zone.converged());
+}
+
+// A stalled loop counts no ticks, so it does not wake up to find the sessions expired.
+TEST(MetaLoop, AStallAndAFailoverDoNotExpireSessions) {
+  Zone zone(shortLease(), {1});
+  const auto leader = zone.leader();
+  const auto id = openSession(zone.loop(leader));
+  zone.loop(leader).post([](raft::RaftNode &, MetaCore &) { std::this_thread::sleep_for(3s); });
+  EXPECT_TRUE(hasSession(zone.loop(leader), id));
+  std::this_thread::sleep_for(100ms);
+  EXPECT_TRUE(hasSession(zone.loop(leader), id));
+
+  // Restarting is a new term: the lease starts over.
+  zone.stop(1);
+  zone.start(1);
+  const auto again = zone.leader();
+  ASSERT_TRUE(zone.write(again, "after"));
+  EXPECT_TRUE(hasSession(zone.loop(again), id));
+  EXPECT_TRUE(Zone::eventually([&] { return !hasSession(zone.loop(again), id); }));
 }
 
 }  // namespace
