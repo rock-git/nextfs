@@ -37,11 +37,12 @@ struct Replica {
 raft::Error create(MetaLoop &loop, const std::string &name) {
   auto promise = std::make_shared<std::promise<raft::Error>>();
   loop.submit(
-      [name](MetaCore &core) {
+      [name](MetaCore &core, SessionLeases &) {
         Entry entry;
         Context ctx;
         ctx.ts = 100;
         (void)core.create(ctx, kRootInode, name, kDir, 0755, 022, 0, 0, entry);
+        return MetaLoop::Release::kCommitted;
       },
       [promise](raft::Error error) { promise->set_value(error); });
   auto future = promise->get_future();

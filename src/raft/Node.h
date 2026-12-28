@@ -131,6 +131,7 @@ class RaftNode {
   void set_manual_apply() { engine_.set_manual_apply(); }
   bool apply_committed(std::chrono::steady_clock::time_point deadline);
   bool ready() const { return !failed_ && engine_.ready(); }
+  bool voters_matched(LogIndex index) const { return !failed_ && engine_.voters_matched(index); }
   std::size_t uncommitted_bytes() const { return engine_.uncommitted_bytes(); }
   bool leader_transfer_active() const { return engine_.leader_transfer_active(); }
   // From a storage with deferred durability: see Engine::on_durable.
