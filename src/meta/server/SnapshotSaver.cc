@@ -76,7 +76,7 @@ class FileSink final : public SnapshotSink {
   ::syscall(SYS_close_range, out + 1, ~0u, 0u);
 
   FileSink sink(fd, buffer);
-  core.save(sink, core.metaid(), term);
+  core.save(sink, term);
   sink.flush();
   ::_exit(::fsync(fd) == 0 ? 0 : 1);
 }

@@ -57,10 +57,12 @@ class MetaCoreTest : public ::testing::Test {
 
 TEST_F(MetaCoreTest, LogLines) {
   auto ctx = user(0, {0}, 100);
-  ctx.sessionId = 311;
-  ctx.msgid = 90215;
   Entry e;
-  ASSERT_EQ(core.create(ctx, 1, "d", kDir, 0755, 022, 0, 1, e), kOk);
+  std::uint32_t id = 0;
+  ASSERT_EQ(core.openSession(ctx, "d", true, 0, "host:1", id), kOk);
+  ctx.sessionId = id;
+  ctx.msgid = 90215;
+  ctx.ack = 90214;
   ASSERT_EQ(core.create(ctx, 2, "a,b\xe4\xb8\xad.txt", kFile, 420, 18, 0, 1, e), kOk);
   ctx.sessionId = 0;
   ASSERT_EQ(core.symlink(ctx, 2, "l", "/x (y)%\"\\", e), kOk);
@@ -79,8 +81,9 @@ TEST_F(MetaCoreTest, LogLines) {
   core.updateChecksum(5, true);
   const auto lines = core.takeLog();
   const std::vector<std::string> want = {
-      "100|CREATE(1,d,2,493,18,0,0,0,1):2|(311,90215)",
-      "100|CREATE(2,a%2Cb%E4%B8%AD.txt,1,420,18,0,0,0,1):3|(311,90215)",
+      "100|CREATE(1,d,2,511,0,0,0,0,0):2",
+      "100|SESADD(2,0,host:1):1",
+      "100|CREATE(2,a%2Cb%E4%B8%AD.txt,1,420,18,0,0,0,1):3|(1,90215,90214)",
       "100|SYMLINK(2,l,/x %28y%29%25%22%5C,0,0):4",
       "100|LINK(3,2,h)",
       "100|MOVE(2,h,2,h2):3",
@@ -455,7 +458,7 @@ TEST_F(MetaCoreTest, SnapshotRoundTripAndDamage) {
   ASSERT_TRUE(loaded);
   EXPECT_EQ(dump(*loaded), dump(core));
   EXPECT_EQ(loaded->version(), core.version());
-  EXPECT_EQ(loaded->metaid(), 42u);
+  EXPECT_EQ(loaded->cluster(), 0u);
   EXPECT_EQ(loaded->term(), 3u);
   EXPECT_EQ(snapshot(*loaded).size(), image.size());
 

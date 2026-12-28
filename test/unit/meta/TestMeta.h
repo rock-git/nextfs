@@ -17,7 +17,7 @@ struct StringSink : SnapshotSink {
 
 inline std::string snapshot(const MetaCore &core) {
   StringSink sink;
-  core.save(sink, 42, 3);
+  core.save(sink, 3);
   return std::move(sink.data);
 }
 
