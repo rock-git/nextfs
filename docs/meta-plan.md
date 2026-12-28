@@ -1,13 +1,13 @@
 # nextfs 元数据服务：评估与实现计划
 
-> 状态：M0 有一版可用的实现（`src/meta/core/`），但与 JuiceFS 差别较大。命名空间内核改以 [meta-namespace-design.md](meta-namespace-design.md) 为准，`src/meta/core/` 已按它重写。M1 已按 [meta-raft-design.md](meta-raft-design.md) 实现，实测见其 15.1；与本文冲突时以该设计为准。
+> 状态：M0 有一版可用的实现（`src/meta/core/`），但与 JuiceFS 差别较大。命名空间内核改以 [meta-namespace-design.md](meta-namespace-design.md) 为准，`src/meta/core/` 已按它重写。M1 已按 [meta-raft-design.md](meta-raft-design.md) 实现，实测见其 15.1。M2 已按 [meta-server-design.md](meta-server-design.md) 实现，实测见其 13.4。与本文冲突时以各设计为准。
 
 依据：`juicefs-doc/`（JuiceFS 企业版 5.4.4 的逆向分析）、本仓库 `nextfs-rpc` 和 `nextfs-raft` 的源码，以及 2 组本机实测。
 文档读法：通读总览、各章 README、学习笔记，以及执行、复制、去重、推送、跨区等关键小节；其余小节只读了概览，实现对应里程碑前再精读。
 
 ## 1. 结论
 
-可行。沿用 JuiceFS 的数据模型、语义和执行模型：全内存、单线程、**先修改再复制**、预检与变更分离、会话 + msgid 去重、整目录缓存 + 推送失效、按 zone 分 Raft 组、zone 内 32 位 inode 号。
+可行。沿用 JuiceFS 的数据模型、语义和执行模型：全内存、单线程、**先修改再复制**、预检与变更分离、会话 + 请求号去重、整目录缓存 + 推送失效、按 zone 分 Raft 组、zone 内 32 位 inode 号。
 
 前置工作：`nextfs-raft` 目前撑不起元数据服务，有 8 处必须先改（见第 3 节），另外要适配先修改再复制（见 2.1）。
 
@@ -28,7 +28,7 @@
 |---|---|
 | leader 提交自己提议的日志 | 内存早已改过，`apply()` 只推进放行水位，不再执行 |
 | 刚当选 | 等本任期的空日志提交并 apply 完再开始服务。此时旧日志尾都已提交，不必像 JuiceFS 那样执行未提交的日志 |
-| 退位 | 断开客户端，丢弃未放行的回包。已执行未提交的部分记下每条的日志 id：之后提交的 id 一致就跳过；不一致就退出进程，由守护进程拉起，从快照加日志重建 |
+| 退位 | 未放行的请求一律回“不是 leader”，客户端用原请求号重发。已执行未提交的部分记下每条的日志 id：之后提交的 id 一致就跳过；不一致就退出进程，由守护进程拉起，从快照加日志重建 |
 | 快照 | leader 的内存可能超前于提交。快照记下当时最后一条日志的 id，它提交之后快照才生效、才裁剪日志；这条日志被新 leader 换掉就作废，单纯退位不作废 |
 | 读 | 沿用 JuiceFS 默认：lookup、getattr 直接读 leader 内存，**可能读到失主后消失的修改**；readdir、readlink 等提交。留一个等价于 `READ_COMMITTED` 的开关 |
 
@@ -42,10 +42,9 @@
 
 ### 2.3 会话与推送的差别
 
-| 主题 | JuiceFS | nextfs | 收益 |
-|---|---|---|---|
-| 去重记录 | 约 300 s 后淘汰，只存 inode | 客户端带上“此号之前都已收到回复”，据此精确裁剪；保存完整结果 | 没有时间窗口；重建的回复不缺字段 |
-| 推送顺序 | 同一 TCP 上有序，断开即清缓存 | 现有 RPC 推送**不保证顺序、没有断连回调**，所以推送带连续序号，心跳核对，发现缺口就清空该 zone 的缓存 | 不依赖传输层的顺序 |
+会话、去重和重试见 [meta-server-design.md](meta-server-design.md) 第 2、5、6 节。要点：会话靠租约存活，与连接无关；去重记录保存完整结果，按客户端的确认水位或超过 300 s 删除；结果不确定时回 `EIO`，不重新执行。
+
+推送（M5）：JuiceFS 靠同一条 TCP 有序，断开即清缓存。现有 RPC 推送**不保证顺序、没有断连回调**，所以推送带连续序号，心跳核对，发现缺口就清空该 zone 的缓存。
 
 ### 2.4 跨 zone 操作（到 M6 再定）
 
@@ -89,12 +88,14 @@ meta 进程（每个 zone 每个副本一个）
 |---|---|---|
 | `src/meta/core/` | 节点、边、文件系统操作、会话与去重、快照编码 | 不依赖网络和 raft，可单独测试 |
 | `src/meta/server/` | `MetaLoop`、状态机适配、快照保存（M1）；`MetaService`（M2） | core、raft、rpc |
+| `src/meta/rpc/` | 协议定义，服务端与客户端共用 | rpc |
 | `src/meta/client/` | `MetaClient` | rpc |
 | `src/fuse/` | FUSE 适配 | client、libfuse3（本机 3.10.2） |
+| `src/program/` | 可执行程序的主函数，只解析参数和配置 | 以上各库 |
 
-顶层 `CMakeLists.txt` 用 GLOB 把 `src/*.cc` 全收进 `nextfs-rpc`，新目录要像 `src/raft/` 一样排除。
+顶层 `CMakeLists.txt` 用 GLOB 把 `src/*.cc` 全收进 `nextfs-rpc`，新目录（含 `src/program/`）要像 `src/raft/` 一样排除。
 
-写请求流程见 2.1。非 leader 返回 leader 地址。回包等待期间日志被别的 leader 覆盖时，连接断开，客户端用原 msgid 重发。
+写请求流程见 2.1。非 leader 返回 leader 地址。回包等待期间退位时，回“不是 leader”，客户端用原请求号重发。
 
 ## 5. 里程碑
 
@@ -104,20 +105,20 @@ meta 进程（每个 zone 每个副本一个）
 |---|---|---|---|
 | **M0 命名空间内核** | inode 号分配与延迟复用、节点、边、lookup、getattr、setattr、readdir、create、mkdir、symlink、link、unlink、rmdir、rename（含 NOREPLACE、EXCHANGE）、权限；快照编码 | 见 meta-namespace-design.md 第 14 节 | 约 0.5–1 h |
 | **M1 raft 改造** | 第 3 节的 8 项、日志写线程、事件驱动主循环、未提交快照的延后生效 | 见 meta-raft-design.md 第 15 节 | 约 1–1.5 h |
-| **M2 服务端与客户端** | `meta` 进程、按水位放行、会话、去重、找 leader、重试、过期清理 | 3 副本下反复杀 leader、隔离 leader：已确认的写不丢，重试不重复执行，旧 leader 能正确重建；给出 create 和 lookup 的吞吐、时延 | 约 0.5–1 h |
+| **M2 服务端与客户端** | `meta` 进程、按水位放行、会话租约、去重、按卷名注册、找 leader、重试、集群初始化与加副本、管理命令 | 见 meta-server-design.md 第 13 节 | 约 1–1.5 h |
 | **M3 FUSE** | 挂载，元数据操作全通；`read`/`write` 返回 `ENOTSUP` | pjdfstest 中不涉及数据的用例；mdtest 空文件 | 约 0.5–1 h |
 | **M4 文件语义** | 打开集合、删除后仍打开（sustained）、truncate、xattr、flock/POSIX 锁、ACL、递归统计与配额、回收站 | 对应的 pjdfstest 用例；切主后锁和打开关系仍在 | 约 0.5–1 h |
 | **M5 客户端缓存** | 整目录缓存、负查找、推送失效、读己之写 | 多客户端随机读写比对：推送处理完后缓存与服务端一致；丢推送、断连后能自愈 | 约 0.5 h |
 | **M6 多 zone** | zone 表、路由、lnode、子树放置、跨 zone rename | 每一步之后杀 leader 或客户端，都收敛到“全做”或“全没做” | 约 1–1.5 h |
 
-合计约 4.5–7.5 h。到 M3 就有一个可挂载、可容错的单 zone 元数据文件系统，适合在那里停下来评审。
+合计约 5–8 h。到 M3 就有一个可挂载、可容错的单 zone 元数据文件系统，适合在那里停下来评审。
 
 ## 6. 不做或推迟
 
 | 处理 | 内容 | 何时再看 |
 |---|---|---|
 | 推迟 | chunk/slice 映射、对象引用计数与回收（3.3、6.3–6.5、7.2） | 开始做数据侧时；快照按节带版本，可以后加 |
-| 推迟 | 一个集群多个卷、子目录挂载（卷号、会话根映射） | M2 之后按需 |
+| 推迟 | 子目录挂载，卷的删除、列举、配额（按卷名注册在 M2） | M2 之后按需 |
 | 推迟 | 冷目录归档、打包（4.3） | 实测内存成为瓶颈 |
 | 推迟 | 大目录拆分 vdir（11.6） | M6 之后；目录树可续读，单 zone 内不需要拆 |
 | 推迟 | 子树自动迁移、热点均衡（11.5）、克隆（12.1–12.2） | M6 之后按需 |
