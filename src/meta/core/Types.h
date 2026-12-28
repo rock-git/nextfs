@@ -28,13 +28,19 @@ enum class Status : std::uint8_t {
   kNotEmpty = 7,
   kNameTooLong = 8,
   kIsDir = 9,
+  kBusy = 16,  // the request queue is full; not executed
   kNoSpace = 21,
+  kIo = 22,  // outcome unknown; not executed this time
   kMismatch = 32,  // replay: this replica diverged from the leader
   kRofs = 33,
+  kBadSession = 35,
   kNotSup = 39,
   kRange = 40,
   kAgain = 45,
   kNoEntNoCache = 48,
+  // nextfs's own, outside JuiceFS's 0 to 54.
+  kNotLeader = 240,
+  kWrongCluster = 241,
 };
 using enum Status;
 
@@ -88,6 +94,9 @@ inline constexpr std::uint32_t kRenameExchange = 2;
 inline constexpr std::uint32_t kRenamePreflight = 0x10;
 inline constexpr std::uint32_t kRenameCheckSrc = 0x40;
 
+// The kind of write, kept in deduplication records.
+enum class Op : std::uint8_t { kSetattr = 1, kCreate, kSymlink, kLink, kUnlink, kRmdir, kRename, kRmr };
+
 // Who is calling and when. The core never reads a clock or a session table.
 struct Context {
   std::uint32_t ts{0};  // seconds
@@ -95,7 +104,8 @@ struct Context {
   std::vector<std::uint32_t> gids{0};  // gids[0] is the primary group
   std::uint32_t rootInode{kRootInode};  // session root, 0 without a session
   std::uint32_t sessionId{0};
-  std::uint32_t msgid{0};
+  std::uint64_t msgid{0};
+  std::uint64_t ack{0};  // the client will not resend this request or any before it
   std::uint32_t flags{0};
 
   bool replay() const { return flags & kReplay; }
@@ -104,6 +114,7 @@ struct Context {
 };
 
 struct Attr {
+  using is_serde_copyable = void;
   std::uint8_t cacheFlags{0};
   std::uint8_t type{0};
   std::uint16_t mode{0};
@@ -120,6 +131,7 @@ struct Attr {
 };
 
 struct Entry {
+  using is_serde_copyable = void;
   std::uint32_t inode{0};
   Attr attr{};
   std::uint8_t access{0};  // lookup: the caller's permission mask on the child
@@ -132,6 +144,7 @@ struct DirEntry {
 };
 
 struct SetAttr {
+  using is_serde_copyable = void;
   std::uint8_t mask{0};
   std::uint16_t mode{0};
   std::uint32_t uid{0};
@@ -143,8 +156,11 @@ struct SetAttr {
 };
 
 struct RmrResult {
+  using is_serde_copyable = void;
   std::uint64_t deleted{0};
   std::uint64_t remain{0};  // rough number of inodes left under the name, 0 when it is gone
+
+  friend bool operator==(const RmrResult &, const RmrResult &) = default;
 };
 
 struct Config {

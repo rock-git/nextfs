@@ -1,5 +1,5 @@
-// The "MFSM 2.1" image (section 11): a 40 B header, the sections NODE, EDGE and FREE, each followed by its
-// CRC32C, and an end marker. Integers are big-endian.
+// The "MFSM 2.1" image (section 11): a 40 B header, the sections SESS, NODE, EDGE and FREE, each followed by
+// its CRC32C, and an end marker. Integers are big-endian.
 
 #include <array>
 
@@ -10,10 +10,13 @@ namespace {
 
 constexpr std::string_view kMagic = "MFSM 2.1";
 constexpr std::string_view kEnd = "[JFS EOF MARKER]";
+constexpr std::string_view kSessSection = "SESS 1.0";  // nextfs's own layout
 constexpr std::string_view kNodeSection = "NODE 2.0";
 constexpr std::string_view kEdgeSection = "EDGE 1.2";
 constexpr std::string_view kFreeSection = "FREE 1.1";
 constexpr std::size_t kNodeHeader = 42;
+constexpr std::size_t kSessionHeader = 26;  // without the info
+constexpr std::size_t kDoneSize = 68;
 
 constexpr auto kCrcTable = [] {
   std::array<std::uint32_t, 256> table{};
@@ -122,16 +125,95 @@ struct Reader {
   }
 };
 
+void writeAttr(Writer &w, const Attr &a) {
+  w.u8(a.cacheFlags);
+  w.u8(a.type);
+  w.u16(a.mode);
+  for (auto v : {a.uid, a.gid, a.atime, a.mtime, a.ctime, a.nlink}) w.u32(v);
+  w.u64(a.length);
+  w.u8(a.winattr);
+}
+
+Attr readAttr(Reader &in) {
+  Attr a;
+  a.cacheFlags = in.u8();
+  a.type = in.u8();
+  a.mode = in.u16();
+  a.uid = in.u32();
+  a.gid = in.u32();
+  a.atime = in.u32();
+  a.mtime = in.u32();
+  a.ctime = in.u32();
+  a.nlink = in.u32();
+  a.length = in.u64();
+  a.winattr = in.u8();
+  return a;
+}
+
+// Whether the session roots are volumes is checked by the caller, once the nodes are there.
+bool readSessions(Reader &in, std::uint32_t &next, std::map<std::uint32_t, Session> &out) {
+  next = in.u32();
+  const auto count = in.u32();
+  if (!in.ok || count > in.in.size() / kSessionHeader) return false;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    Session s;
+    s.id = in.u32();
+    s.root = in.u32();
+    s.flags = in.u32();
+    s.info = in.bytes(in.u16());
+    s.trimmedTo = in.u64();
+    const auto done = in.u32();
+    if (!in.ok || !s.id || s.info.size() > kMaxNameLen || done > in.in.size() / kDoneSize) return false;
+    for (std::uint32_t k = 0; k < done; ++k) {
+      const auto msgid = in.u64();
+      DoneRequest r;
+      r.ts = in.u32();
+      r.op = static_cast<Op>(in.u8());
+      r.result.inode = in.u32();
+      r.result.attr = readAttr(in);
+      r.result.rmr.deleted = in.u64();
+      r.result.rmr.remain = in.u64();
+      if (!in.ok || !s.done.emplace(msgid, r).second) return false;
+    }
+    const auto id = s.id;
+    if (!out.emplace(id, std::move(s)).second) return false;
+  }
+  return in.done();
+}
+
 }  // namespace
 
-void MetaCore::save(SnapshotSink &sink, std::uint64_t metaid, std::uint32_t term) const {
+void MetaCore::save(SnapshotSink &sink, std::uint32_t term) const {
   Writer out(&sink);
   out.bytes(kMagic);
   out.u64(version_ + 1);
-  out.u64(metaid);
+  out.u64(cluster_);
   out.u32(config_.zone);
   out.u32(term);
   out.u64(0);
+
+  section(out, kSessSection, [&](Writer &w) {
+    w.u32(nextSession_);
+    w.u32(static_cast<std::uint32_t>(sessions_.size()));
+    for (const auto &[id, s] : sessions_) {
+      w.u32(id);
+      w.u32(s.root);
+      w.u32(s.flags);
+      w.u16(static_cast<std::uint16_t>(s.info.size()));
+      w.bytes(s.info);
+      w.u64(s.trimmedTo);
+      w.u32(static_cast<std::uint32_t>(s.done.size()));
+      for (const auto &[msgid, r] : s.done) {
+        w.u64(msgid);
+        w.u32(r.ts);
+        w.u8(static_cast<std::uint8_t>(r.op));
+        w.u32(r.result.inode);
+        writeAttr(w, r.result.attr);
+        w.u64(r.result.rmr.deleted);
+        w.u64(r.result.rmr.remain);
+      }
+    }
+  });
 
   section(out, kNodeSection, [&](Writer &w) {
     w.u32(inodes_.maxInode());
@@ -206,7 +288,7 @@ std::unique_ptr<MetaCore> MetaCore::load(std::string_view image, Config config) 
   if (file.bytes(kMagic.size()) != kMagic) return nullptr;
   auto core = std::make_unique<MetaCore>(config);
   const auto nextVersion = file.u64();
-  core->metaid_ = file.u64();
+  core->cluster_ = file.u64();
   file.u32();  // zone
   core->term_ = file.u32();
   file.u64();
@@ -214,6 +296,7 @@ std::unique_ptr<MetaCore> MetaCore::load(std::string_view image, Config config) 
   core->version_ = nextVersion - 1;
 
   Reader in{};
+  if (!file.section(kSessSection, in) || !readSessions(in, core->nextSession_, core->sessions_)) return nullptr;
   if (!file.section(kNodeSection, in)) return nullptr;
   const auto maxInode = in.u32();
   const auto count = in.u32();
@@ -318,6 +401,9 @@ std::unique_ptr<MetaCore> MetaCore::load(std::string_view image, Config config) 
   bool unnamed = false;
   core->index_.visit([&](std::uint32_t, const Node *node) { unnamed |= node != root && !node->parents; });
   if (unnamed) return nullptr;
+  for (const auto &[id, s] : core->sessions_) {
+    if (!core->isVolumeRoot(s.root)) return nullptr;
+  }
 
   if (!file.section(kFreeSection, in)) return nullptr;
   const auto queued = in.u32();

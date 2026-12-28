@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +12,7 @@
 #include "meta/core/EdgeTable.h"
 #include "meta/core/InodeAllocator.h"
 #include "meta/core/Node.h"
+#include "meta/core/Session.h"
 #include "meta/core/Types.h"
 
 namespace nextfs::meta {
@@ -70,6 +73,22 @@ class MetaCore {
   Status rmr(const Context &ctx, std::uint32_t parent, std::string_view name, std::uint32_t limit,
              RmrResult &out) noexcept;
 
+  // Sessions (docs/meta-server-design.md, section 5). Their lines carry no session suffix, so `ctx` needs
+  // only `ts`.
+  //
+  // Finds the volume under the global root, making it with `create`, and adds a session on it.
+  Status openSession(const Context &ctx, std::string_view volume, bool create, std::uint32_t flags,
+                     std::string_view info, std::uint32_t &id) noexcept;
+  Status closeSession(const Context &ctx, std::uint32_t id) noexcept;
+  // Once in the life of a cluster.
+  Status setCluster(const Context &ctx, std::uint64_t cluster) noexcept;
+  std::uint64_t cluster() const { return cluster_; }  // 0 until set
+  const Session *session(std::uint32_t id) const;
+  const std::map<std::uint32_t, Session> &sessions() const { return sessions_; }
+  // Whether the write `ctx.msgid` of `ctx.sessionId` may be executed. nullopt: yes. kOk: it already was,
+  // and `out` is its reply. kIo or kBadSession: refuse it.
+  std::optional<Status> findDone(const Context &ctx, Op op, OpResult &out) const;
+
   // Leader, every 10 ms: makes inode numbers whose reuse delay has passed free again.
   void freeInodes(std::uint32_t now) noexcept;
   // Every replica, every 100 ms: recomputes up to `budget` stale checksums. The leader also publishes the
@@ -85,11 +104,10 @@ class MetaCore {
   [[nodiscard]] Status replay(std::uint64_t version, std::string_view line) noexcept;
 
   // Allocates nothing once running, so a forked child may call it.
-  void save(SnapshotSink &sink, std::uint64_t metaid, std::uint32_t term) const;
+  void save(SnapshotSink &sink, std::uint32_t term) const;
   // nullptr when the image is damaged.
   static std::unique_ptr<MetaCore> load(std::string_view image, Config config = {});
   // As given to the save() that wrote the loaded image.
-  std::uint64_t metaid() const { return metaid_; }
   std::uint32_t term() const { return term_; }
 
   // For checking invariants and for diagnostics.
@@ -110,6 +128,10 @@ class MetaCore {
   Status univUnlink(const Context &ctx, std::uint32_t parent, std::string_view name, bool rmdir,
                     std::uint32_t &removed);
   Status pickInode(const Context &ctx, std::uint32_t want, std::uint32_t &ino);
+  Status addSession(const Context &ctx, std::uint32_t root, std::uint32_t flags, std::string_view info,
+                    std::uint32_t &id);
+  bool isVolumeRoot(std::uint32_t ino) const;
+  void remember(const Context &ctx, Op op, const OpResult &result);
 
   // The primitives of section 7: no checks, no log, no errors.
   Edge *attach(DirNode *parent, Node *child, std::string_view name, Edge **slot);
@@ -123,7 +145,7 @@ class MetaCore {
   void removeNodeStat(const Node &node);
   bool computeChecksum(std::uint64_t budget);
 
-  // Appends "<ts>|<body>[|(sid,msgid)]" and advances the version; replay only advances it.
+  // Appends "<ts>|<body>[|(sid,msgid,ack)]" and advances the version; replay only advances it.
   void gen(const Context &ctx, auto &&body);
   void appendLog(const Context &ctx, std::string body);
   Status dispatch(Context &ctx, std::string_view command);
@@ -138,7 +160,9 @@ class MetaCore {
   std::vector<std::string> log_;
   std::uint64_t publishedVersion_{0};  // the version right after the last CHECKSUM line
   std::uint32_t publishedAt_{0};
-  std::uint64_t metaid_{0};
+  std::uint64_t cluster_{0};  // the metaid of the snapshot header
+  std::map<std::uint32_t, Session> sessions_;
+  std::uint32_t nextSession_{1};
   std::uint32_t term_{0};
 };
 

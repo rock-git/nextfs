@@ -55,6 +55,8 @@ void clearSugid(const Context &ctx, Node &node, std::uint16_t &mode, const SetAt
 }  // namespace
 
 Status MetaCore::gate(const Context &ctx, bool removing) const {
+  // Before the replay bypass: a line of an unknown session means the replica diverged.
+  if (ctx.sessionId && !sessions_.contains(ctx.sessionId)) return kBadSession;
   if (ctx.replay()) return kOk;
   if (config_.readonly || (ctx.flags & kReadOnlySession)) return kRofs;
   if (removing && (ctx.flags & kAppendOnlySession)) return kPerm;
@@ -102,8 +104,10 @@ Status MetaCore::setattr(const Context &ctx,
   if (req.mask & kSetMtimeNow) node->mtime = ctx.ts;
   if (req.mask & kSetWinattr) node->winattr = req.winattr;
 
-  if (node->mode != before.mode || node->uid != before.uid || node->gid != before.gid ||
-      node->atime != before.atime || node->mtime != before.mtime || node->winattr != before.winattr) {
+  const bool changed = node->mode != before.mode || node->uid != before.uid || node->gid != before.gid ||
+                       node->atime != before.atime || node->mtime != before.mtime ||
+                       node->winattr != before.winattr;
+  if (changed) {
     node->ctime = ctx.ts;
     invalidate(node);
     gen(ctx, [&] {
@@ -112,6 +116,7 @@ Status MetaCore::setattr(const Context &ctx,
     });
   }
   fillAttr(ctx, *node, nullptr, out);
+  if (changed) remember(ctx, Op::kSetattr, {.attr = out});
   return kOk;
 }
 
@@ -178,6 +183,7 @@ Status MetaCore::univCreate(const Context &ctx,
                        child->uid, child->gid, device ? rdev : 0, copysgid, ino);
   });
   out = entryOf(ctx, *child, dir);
+  remember(ctx, Op::kCreate, {.inode = out.inode, .attr = out.attr});
   return kOk;
 }
 
@@ -219,6 +225,7 @@ Status MetaCore::univSymlink(const Context &ctx,
                        child->gid, ino);
   });
   out = entryOf(ctx, *child, dir);
+  remember(ctx, Op::kSymlink, {.inode = out.inode, .attr = out.attr});
   return kOk;
 }
 
@@ -241,6 +248,7 @@ Status MetaCore::link(const Context &ctx,
   link(ctx, dir, src, name);
   gen(ctx, [&] { return std::format("LINK({},{},{})", ino, parent, escapeName(name)); });
   out = entryOf(ctx, *src, dir);
+  remember(ctx, Op::kLink, {.inode = out.inode, .attr = out.attr});
   return kOk;
 }
 
@@ -278,12 +286,14 @@ Status MetaCore::univUnlink(const Context &ctx,
   }
 
   removed = child->inode;
+  const auto op = isDir(*child) ? Op::kRmdir : Op::kUnlink;  // UNLINK lines do not say which it was
   unlink0(ctx, edge);
   gen(ctx, [&] {
     const auto mode = ctx.flags & kSkipTrash;
     return std::format("UNLINK({},{}{}):{}", parent, escapeName(name), mode ? "," + std::to_string(mode) : "",
                        removed);
   });
+  remember(ctx, op, {});
   return kOk;
 }
 
@@ -374,6 +384,7 @@ Status MetaCore::rename(const Context &ctx,
                        mode > 1 ? "," + std::to_string(mode) : "", srcIno);
   });
   fillAttr(ctx, *src, nullptr, attr);
+  remember(ctx, Op::kRename, {.inode = srcIno, .attr = attr});
   return kOk;
 }
 
@@ -445,6 +456,7 @@ Status MetaCore::rmr(const Context &ctx,
                        mode ? "," + std::to_string(mode) : "", out.deleted, removed);
   });
   if (const auto *edge = edges_.find(asDir(node), name)) out.remain = statsOf(*edge->child).inodes;
+  remember(ctx, Op::kRmr, {.rmr = out});
   return kOk;
 }
 

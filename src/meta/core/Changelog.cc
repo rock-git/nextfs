@@ -1,4 +1,4 @@
-// Log lines and their replay (section 10):  <ts>|COMMAND(args)[:result][|(sessionid,msgid)]
+// Log lines and their replay (section 10):  <ts>|COMMAND(args)[:result][|(sessionid,msgid,ack)]
 
 #include <charconv>
 #include <cstdio>
@@ -77,6 +77,16 @@ struct Parser {
 
 }  // namespace
 
+std::uint64_t clusterOfLine(std::string_view line) {
+  Parser p{line};
+  p.num();
+  if (!p.ok || !p.in.starts_with("|CLUSTER(")) return 0;
+  p.in.remove_prefix(9);
+  const auto cluster = p.num<std::uint64_t>();
+  p.expect(')');
+  return p.done() ? cluster : 0;
+}
+
 std::string escapeName(std::string_view name) {
   std::string out;
   out.reserve(name.size());
@@ -95,7 +105,7 @@ std::string escapeName(std::string_view name) {
 void MetaCore::appendLog(const Context &ctx, std::string body) {
   check(body.size() <= kMaxBody);
   auto line = std::format("{}|{}", ctx.ts, body);
-  if (ctx.sessionId) line += std::format("|({},{})", ctx.sessionId, ctx.msgid);
+  if (ctx.sessionId) line += std::format("|({},{},{})", ctx.sessionId, ctx.msgid, ctx.ack);
   log_.push_back(std::move(line));
   ++version_;
 }
@@ -114,7 +124,8 @@ Status MetaCore::replay(std::uint64_t version, std::string_view line) noexcept {
   if (const auto at = command.rfind("|("); at != command.npos) {
     Parser suffix{command.substr(at + 2)};
     ctx.sessionId = suffix.num();
-    ctx.msgid = suffix.next();
+    ctx.msgid = suffix.next<std::uint64_t>();
+    ctx.ack = suffix.next<std::uint64_t>();
     suffix.expect(')');
     if (!suffix.done()) return kMismatch;
     command = command.substr(0, at);
@@ -239,6 +250,7 @@ Status MetaCore::dispatch(Context &ctx, std::string_view command) {
     p.expect(')');
     if (!p.done()) return kMismatch;
     // Writes what the leader decided instead of going through setattr.
+    if (ctx.sessionId && !sessions_.contains(ctx.sessionId)) return kBadSession;
     auto *node = index_.find(ino);
     if (!node) return kNoEnt;
     node->mode = mode & 07777;
@@ -250,7 +262,33 @@ Status MetaCore::dispatch(Context &ctx, std::string_view command) {
     node->ctime = ctx.ts;
     invalidate(node);
     ++version_;
+    Attr attr;
+    fillAttr(ctx, *node, nullptr, attr);
+    remember(ctx, Op::kSetattr, {.attr = attr});
     return kOk;
+  }
+  if (op == "SESADD") {
+    const auto root = p.num();
+    const auto flags = p.next();
+    p.expect(',');
+    const auto info = p.name();
+    p.expect(')');
+    p.expect(':');
+    auto id = p.num();
+    if (!p.done()) return kMismatch;
+    return addSession(ctx, root, flags, info, id);
+  }
+  if (op == "SESDEL") {
+    const auto id = p.num();
+    p.expect(')');
+    if (!p.done()) return kMismatch;
+    return closeSession(ctx, id);
+  }
+  if (op == "CLUSTER") {
+    const auto cluster = p.num<std::uint64_t>();
+    p.expect(')');
+    if (!p.done()) return kMismatch;
+    return setCluster(ctx, cluster);
   }
   if (op == "FREEINODES") {
     const auto freed = p.list();

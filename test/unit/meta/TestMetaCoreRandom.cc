@@ -251,10 +251,34 @@ TEST_P(MetaCoreRandomTest, MatchesModelAndReplica) {
   Model model;
   int succeeded = 0;
 
+  // Sessions on a volume no random name can reach. Even seeds step an hour, so numbers get released and
+  // records expire; odd seeds step seconds, so records live until acknowledged.
+  const std::uint32_t perStep = GetParam() % 2 ? 7 : 3600;
+  std::vector<std::uint32_t> sessions(3);
+  std::map<std::uint32_t, std::uint64_t> msgids;
+  std::vector<std::tuple<std::uint32_t, std::uint64_t, OpResult>> answered;
+  int resent = 0;
+  for (auto &id : sessions) {
+    ASSERT_EQ(leader->openSession(user(0, {0}), "volume", true, 0, "h,%:1", id), kOk);
+  }
+  ASSERT_EQ(model.create(user(0, {0}), 1, "volume", kDir, 0777, leader->session(1)->root), kOk);
+  {
+    auto lines = leader->takeLog();
+    std::uint64_t version = 0;
+    for (auto &line : lines) {
+      ASSERT_EQ(follower->replay(++version, line), kOk) << line;
+      history.push_back(std::move(line));
+    }
+  }
+
   for (int step = 1; step <= 4000; ++step) {
-    Context ctx = user(static_cast<std::uint32_t>(pick(3)), {static_cast<std::uint32_t>(pick(3))},
-                       step * 3600u);  // an hour per step, so numbers get released
+    Context ctx = user(static_cast<std::uint32_t>(pick(3)), {static_cast<std::uint32_t>(pick(3))}, step * perStep);
     if (pick(2)) ctx.uid = 0;
+    if (pick(4)) {
+      ctx.sessionId = sessions[pick(sessions.size())];
+      ctx.msgid = ++msgids[ctx.sessionId];
+      ctx.ack = ctx.msgid - 1 - std::min<std::uint64_t>(ctx.msgid - 1, pick(8));
+    }
     const auto name = [&] { return pick(30) ? std::string(1, static_cast<char>('a' + pick(5))) : std::string(".."); };
     // Mostly live inodes, sometimes one that never existed or is gone.
     const auto ino = [&] {
@@ -332,6 +356,30 @@ TEST_P(MetaCoreRandomTest, MatchesModelAndReplica) {
     }
     ASSERT_EQ(got, want) << "step " << step;
     succeeded += got == kOk;
+    if (ctx.sessionId) {
+      const auto &done = leader->session(ctx.sessionId)->done;
+      if (const auto it = done.find(ctx.msgid); it != done.end()) {
+        answered.emplace_back(ctx.sessionId, ctx.msgid, it->second.result);
+      }
+    }
+    // A resend gets the saved reply, or is refused once the record is gone.
+    if (!answered.empty()) {
+      const auto &[id, msgid, result] = answered[answered.size() - 1 - pick(std::min<std::size_t>(answered.size(), 20))];
+      const auto *session = leader->session(id);
+      const auto record = session->done.find(msgid);
+      Context again;
+      again.sessionId = id;
+      again.msgid = msgid;
+      OpResult saved;
+      const auto st = leader->findDone(again, record == session->done.end() ? Op::kCreate : record->second.op, saved);
+      if (msgid <= session->trimmedTo) {
+        ASSERT_EQ(st, kIo);
+      } else {
+        ASSERT_EQ(st, kOk);
+        ASSERT_EQ(saved, result);
+        ++resent;
+      }
+    }
     {
       auto lines = leader->takeLog();
       auto version = leader->version() - lines.size();
@@ -340,6 +388,7 @@ TEST_P(MetaCoreRandomTest, MatchesModelAndReplica) {
         history.push_back(std::move(line));
       }
     }
+    ASSERT_EQ(follower->sessions(), leader->sessions()) << "step " << step;
     if (step % 200 != 0) continue;
 
     model.expectEqual(*leader);
@@ -349,6 +398,7 @@ TEST_P(MetaCoreRandomTest, MatchesModelAndReplica) {
     auto loaded = MetaCore::load(snapshot(*leader), config);
     ASSERT_TRUE(loaded);
     ASSERT_EQ(dump(*loaded), content);
+    ASSERT_EQ(loaded->sessions(), leader->sessions());
     // Checksums kept up to date incrementally equal those computed once from the whole log.
     MetaCore fresh;
     std::uint64_t version = 0;
@@ -362,6 +412,9 @@ TEST_P(MetaCoreRandomTest, MatchesModelAndReplica) {
     follower->takeLog();
   }
   EXPECT_GT(succeeded, 500);
+  if (perStep < kDoneTtl) {
+    EXPECT_GT(resent, 100);
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, MetaCoreRandomTest, ::testing::Range(0u, 20u));
